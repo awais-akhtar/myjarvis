@@ -58,7 +58,7 @@ Browser automation uses Microsoft Edge when available. If a Chromium installatio
 
 **Listening** indicates an active input stream. **Hearing you** indicates detected speech. **Transcribing** indicates local Whisper processing. The **Pause before reply** setting controls how long a pause ends a turn. Choose **Quick**, **Natural** or **Relaxed** before starting. The safety limit for uninterrupted audio is approximately 30 seconds. During replies Jarvis monitors for stop where supported. Wait for Listening before giving the next request.
 
-Conversation mode processes recognized speech without a transcript dialog by default. Enable **Review voice transcripts** before starting if the environment contains other speakers. Tool approvals apply separately. The other voice modes retain transcript review except for permitted routine operations. No speech filter authenticates a speaker.
+All three voice modes process recognized speech without a transcript dialog by default. Saying “Jarvis” alone waits for the next phrase. Enable **Review voice transcripts** to review requests before dispatch. Permitted routine operations can bypass transcript review. Tool approvals apply separately. No speech filter authenticates a speaker.
 
 ### A navigation trial
 

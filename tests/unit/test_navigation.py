@@ -145,6 +145,8 @@ class FollowUpTests(unittest.TestCase):
         cls = next(v for v in vars(desktop_app).values() if isinstance(v, type) and hasattr(v, "follow_up"))
         app = MagicMock()
         app.agent.controls.routine_enabled = routine
+        app.review_transcripts = True
+        app.speak_enabled = False
         app.agent.stop.event.is_set.return_value = False
         app.run_spoken = lambda request, speak: cls.run_spoken(app, request, speak)
         app.listen_turn = lambda voice: cls.listen_turn(app, voice)
@@ -229,13 +231,26 @@ class FollowUpTests(unittest.TestCase):
         cls.run_spoken(app, "scroll down", False)
         app.review_voice.assert_called_once()
 
-    def test_unfamiliar_request_uses_checked_model_query(self):
+    def test_wake_word_alone_waits_for_the_request_in_every_mode(self):
+        for flags in ({}, {"single": True}, {"always": True}):
+            with self.subTest(flags=flags):
+                cls, app = self.app(routine=False)
+                app.review.get.return_value = False
+                app.speaking.get.return_value = False
+                cls._update_voice_settings(app)
+                with patch("jarvis.voice.recognition.listen_for",
+                           side_effect=["Jarvis.", "", "How are you?", "Stop."]) as listen:
+                    cls.follow_up(app, "model", False, **flags)
+                app.respond.assert_called_once_with("How are you?", False, interruptible=True)
+                self.assertEqual(listen.call_count, 3 if flags.get("single") else 4)
+                app.review_voice.assert_not_called()
+
+    def test_optional_review_happens_before_model_translation(self):
         cls, app = self.app(routine=True)
-        with patch("jarvis.voice.synthesis.monitor_stop"), \
-                patch("jarvis.app.desktop_app.route_command", return_value="run powershell Get-Culture"):
-            cls.run_spoken(app, "identify the regional format of this pc", False)
-        app.review_voice.assert_not_called()
-        app.respond.assert_called_once_with("run powershell Get-Culture", False, interruptible=True)
+        app.review_voice.return_value = False
+        cls.run_spoken(app, "identify the regional format of this pc", False)
+        app.review_voice.assert_called_once()
+        app.respond.assert_not_called()
 
 
 if __name__ == "__main__":

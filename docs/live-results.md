@@ -26,7 +26,7 @@ The silent video reconstructs the fixture from its rendered states, timestamped 
 
 | Check | Observation | Limit of inference |
 | --- | --- | --- |
-| Unit discovery for the v0.1.0 conversation interface | 487 tests passed in 13.383 seconds | Includes simulated audio and application responses |
+| Unit discovery for the v0.1.0 conversation interface | 488 tests passed in 13.094 seconds | Includes simulated audio, application responses and wake-only turns in all three voice modes |
 | Ruff on the changed voice and interface modules and navigation tests | Passed | Static checks do not measure interaction quality |
 | Joint OCR and vision | Windows OCR extracted three lines from a synthetic error dialog. Local Qwen identified a full disk and the Retry and Cancel buttons | One constructed example, without a live application failure |
 | Explorer state | A temporary Reports folder opened. Back restored the original path, which the check compared with the expected directory | One navigation sequence |

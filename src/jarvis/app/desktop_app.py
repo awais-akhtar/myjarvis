@@ -5,11 +5,11 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import messagebox, ttk
 
-from ..agent.commands import match_command, match_front_command, strip_address
-from ..agent.intents import COMPUTER_WORDS, split_actions
+from ..agent.commands import match_command, strip_address
+from ..agent.intents import split_actions
 from ..agent.listening import is_command, wants_to_exit, wants_to_stop
 from ..agent.navigation_commands import NAVIGATION_TOOLS
-from ..agent.router import route_command
+from ..agent.wake import WAKE_ONLY
 from ..config import WHISPER_MODEL, Settings
 from ..tools.actions import routine_query
 from .factory import create_agent
@@ -37,8 +37,7 @@ class DesktopApp:
         self.session_end = ""
         self.turn_pause = tk.StringVar(value="Natural")
         self.review = tk.BooleanVar(value=False)
-        self.review_transcripts = True
-        self.conversing = False
+        self.review_transcripts = self.review.get()
         self.speaking = tk.BooleanVar(value=True)
         self.speak_enabled = True
         self.speaking.trace_add("write", self._update_voice_settings)
@@ -146,7 +145,7 @@ class DesktopApp:
 
     def _update_voice_settings(self, *_):
         self.speak_enabled = self.speaking.get()
-        self.review_transcripts = self.review.get() or not self.conversing
+        self.review_transcripts = self.review.get()
 
     def show_last_voice(self):
         messagebox.showinfo("Last voice command", self.last_voice or "No command heard in this session.",
@@ -251,26 +250,15 @@ class DesktopApp:
         if text:
             self.append("You: " + text)
         speak_replies = self.speaking.get()
-        self.conversing = navigation
         self._update_voice_settings()
         self.silence_blocks = TURN_PAUSES[self.turn_pause.get()]
 
         def work():
             try:
-                if navigation:
-                    self.follow_up(voice, speak_replies)
-                    return
-                if handsfree:  # always on: no wake word, commands are recognised by rule
-                    self.follow_up(voice, speak_replies, always=True)
-                    return
-                request = text
                 if voice:
-                    request = self.listen_turn(voice)
-                    if request:
-                        self.run_spoken(request, speak_replies)
-                    return
-                if request:
-                    self.respond(request, speak_replies, interruptible=bool(voice))
+                    self.follow_up(voice, speak_replies, always=handsfree, single=not (navigation or handsfree))
+                elif text:
+                    self.respond(text, speak_replies)
             except InterruptedError:
                 self.events.put(("text", "Execution stopped."))
             except Exception as exc:
@@ -342,38 +330,35 @@ class DesktopApp:
             self.agent.stop.event.set()
             self.events.put(("tray", "exit"))
             return
-        parts = split_actions(text)
-        routine = self.agent.controls.routine_enabled
-        if (self.review_transcripts and routine and len(parts) == 1 and COMPUTER_WORDS.search(text)
-                and not match_command(text) and not match_front_command(text, 0)):
-            from ..voice.synthesis import monitor_stop
-            with monitor_stop(self.agent.stop.event, self.voice_stopped):
-                translated = route_command(self.agent, text)
-            if self.agent.stop.event.is_set():
-                return
-            if translated and _routine(match_command(translated)):
-                request = translated
-                parts = [translated]
-        routine = routine and all(_routine(match_command(part)) for part in parts)
-        if routine or not self.review_transcripts or self.review_voice(request):
+        routine = self.agent.controls.routine_enabled and all(
+            _routine(match_command(part)) for part in split_actions(text))
+        if not self.review_transcripts or routine or self.review_voice(request):
             self.respond(request, speak_replies, interruptible=True)
 
-    def follow_up(self, voice, speak_replies, always=False):
+    def follow_up(self, voice, speak_replies, always=False, single=False):
         """Continue the conversation or filter for commands until the user ends the session."""
         stop = self.agent.stop.event
+        addressed = False
         while not stop.is_set():
             request = self.listen_turn(voice)
             if stop.is_set():
                 return
             if not request:
                 continue
+            if WAKE_ONLY.fullmatch(request.strip()):
+                addressed = True
+                self.events.put(("heard", request))
+                continue
             if wants_to_stop(request) or wants_to_exit(request):
                 self.run_spoken(request, speak_replies)
                 return
             known = self.agent.macros.library.names() if self.agent.macros is not None else ()
-            if always and not is_command(request, known):
+            if always and not addressed and not is_command(request, known):
                 continue  # overheard talk is not a command
-            self.run_spoken(request, self.speak_enabled if self.conversing else speak_replies)
+            addressed = False
+            self.run_spoken(request, self.speak_enabled)
+            if single:
+                return
 
     def review_voice(self, request):
         """Require review of a spoken transcript before it can trigger actions."""

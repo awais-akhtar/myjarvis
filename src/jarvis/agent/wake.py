@@ -4,6 +4,7 @@ from difflib import SequenceMatcher
 
 NAME = r"(?:j|ch)[ae]r?[rv]+(?:[ie]+[sz]?|e+r|a's|as|ish|us|is)(?:'s)?"
 WAKE = re.compile(rf"\b{NAME}\b", re.I)
+WAKE_ONLY = re.compile(rf"(?:(?:hey|hi|hello|ok|okay)[, ]+)?{NAME}[,.!? ]*", re.I)
 CLOSE_ENOUGH = 0.72
 
 
