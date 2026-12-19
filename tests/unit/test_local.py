@@ -69,4 +69,4 @@ class LocalTests(unittest.TestCase):
             path = Path(temp) / "model.gguf"
             path.write_bytes(b"GGUFtest")
             with patch.dict(os.environ, {"JARVIS_GGUF_PATH": str(path)}):
-                self.assertEqual(resolve_gguf("phi4-mini"), path)
+                self.assertEqual(resolve_gguf("phi4-mini"), path.resolve())

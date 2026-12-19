@@ -165,18 +165,30 @@ class FollowUpTests(unittest.TestCase):
         app.events.put.assert_called_with(("ended", "Voice stop"))
         app.respond.assert_not_called()
 
-    def test_countdown_and_transcription(self):
+    def test_speech_and_transcription(self):
         cls, app = self.app(routine=True)
 
         def capture(*args, progress, **kwargs):
-            progress(6)
-            progress(0)
+            progress("Listening")
+            progress("Hearing you")
+            progress("Transcribing")
             return "Go back"
 
         with patch("jarvis.voice.recognition.listen_for", side_effect=capture):
             self.assertEqual(cls.listen_turn(app, "model"), "Go back")
-        app.events.put.assert_any_call(("status", "Mic on · 6s"))
+        app.events.put.assert_any_call(("status", "Hearing you"))
         app.events.put.assert_called_with(("status", "Transcribing"))
+
+    def test_conversation_does_not_prompt_between_turns(self):
+        cls, app = self.app(routine=False)
+        app.review_transcripts = False
+        with patch("jarvis.voice.recognition.listen_for", side_effect=["Hello", "", "Tell me more", "Stop"]), \
+                patch("jarvis.voice.synthesis.speak_interruptible") as prompt:
+            cls.follow_up(app, "model", True)
+        prompt.assert_not_called()
+        app.review_voice.assert_not_called()
+        self.assertEqual(app.respond.call_count, 2)
+        app.agent.stop.event.set.assert_called_once()
 
     def test_it_listens_again_until_told_that_is_all(self):
         cls, app = self.app(routine=True)

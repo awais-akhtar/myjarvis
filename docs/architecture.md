@@ -25,11 +25,11 @@ The factory injects tool implementations into the agent. Some command modules al
 
 The [desktop controller](../src/jarvis/app/desktop_app.py) runs capture and execution on worker threads. Workers send events to Tk through a queue. The interface reports status, displays transcript entries and returns user decisions to the worker.
 
-1. The [recognizer](../src/jarvis/voice/recognition.py) requests mono 16-bit PCM at 16 kHz. Each 4,000-sample block covers 250 ms. The first returned block triggers the microphone countdown. A six-second turn contains 24 blocks.
+1. The [recognizer](../src/jarvis/voice/recognition.py) requests mono 16-bit PCM at 16 kHz. Each 2,048-sample block covers 128 ms. Silero voice activity detection evaluates a rolling window of eight blocks. Retaining the recent audio preserves the onset of speech.
 2. Local Whisper transcribes the completed turn. The capture interval, transcription time and model inference time contribute separately to response latency.
 3. The [listening filter](../src/jarvis/agent/listening.py) checks for session termination and explicit application exit. Hands-free mode also checks recognized commands, timers, composition requests, macros and direct address. This is an intent filter. It provides no speaker authentication.
-4. The desktop records accepted speech in the session transcript. With routine controls enabled, eligible requests can proceed without transcript review. Tool approval remains a separate decision.
-5. Navigation continues until cancellation, a recognized ending phrase or sustained silence. The 45-second threshold accumulates complete silent turns. With six-second turns, eight silent captures reach 48 seconds before transcription overhead. Hands-free mode omits this idle limit.
+4. The desktop records accepted speech in the session transcript. Conversation mode makes transcript review optional. One-shot and filtered hands-free modes retain review except for permitted routine commands. Tool approval remains a separate decision.
+5. Quick, Natural and Relaxed require four, six or eleven consecutive quiet blocks, respectively. This corresponds to approximately 0.51, 0.77 or 1.41 seconds before decoding. Uninterrupted audio approaching 30 seconds ends the session with an error to avoid acting on an incomplete utterance. Conversation mode waits through silence without issuing prompts.
 
 A spoken stop during a reply follows a separate path. [Speech synthesis](../src/jarvis/voice/synthesis.py) and command execution can run a concurrent Whisper listener. A detected stop sets the shared cancellation event and reports the recognized phrase. The listener suppresses monitoring during replies that contain the stop word. Manual cancellation remains available. An interruption during capture, a spoken stop during playback and a normal idle timeout therefore require separate tests.
 

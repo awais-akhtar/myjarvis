@@ -1,5 +1,7 @@
 # Jarvis
 
+[**Download Jarvis v0.1.0 for Windows x64**](https://github.com/awais-akhtar/myjarvis/releases/download/v0.1.0/Jarvis-Setup-0.1.0-x64.exe) · [Release notes and checksums](https://github.com/awais-akhtar/myjarvis/releases/tag/v0.1.0)
+
 [![Jarvis moves the pointer to Reports, selects Weekly and exports seven rows from a sample Windows dashboard](docs/media/jarvis-demo.gif)](docs/media/jarvis-demo.mp4)
 
 [Watch the 8.8-second video](docs/media/jarvis-demo.mp4) · [Read the demonstration protocol](docs/live-results.md#dashboard-demonstration)
@@ -20,6 +22,12 @@ The strongest recorded results concern specific tasks with independently observa
 
 ## Installation and first run
 
+Run **Jarvis-Setup-0.1.0-x64.exe** and choose **Install and launch**. The unsigned installer downloads approximately 2.26 GB of application and model files, verifies their SHA-256 hashes and creates a Start menu entry. Allow 6 GB of free space. No separate Python or Ollama installation is required. For offline setup, place both release ZIP files beside the installer without extracting them.
+
+The application opens the conversation and settings window with the microphone off. Use **Start conversation** to talk, **Stop** to end listening, **Hide to orb** to keep the assistant in the background, or **Exit Jarvis** to close it. The orb menu restores the window. The installed folder is `%LOCALAPPDATA%\Programs\MyJarvis\0.1.0`. Preserve the workspace and local data before removing the folder and its Start menu shortcut.
+
+### Building from source
+
 The [package manifest](pyproject.toml) specifies Python 3.11 or later. Desktop operation requires an interactive Windows session. The installer creates a project-local virtual environment and installs the Windows, voice, browser and local inference dependencies. Model weights require separate downloads.
 
 Run the following commands in PowerShell from the repository root for a local Qwen and Whisper configuration.
@@ -35,7 +43,7 @@ $env:JARVIS_PROVIDER = "qwen"
 
 The vision download verifies the model and projector checksums. It places the assets under `models/qwen3-vl-2b` and the Windows runtime under `.runtime/llama-cpp`. Whisper uses `models/whisper-small-en`. Model assets are excluded from version control.
 
-The desktop starts with a side orb and a tray icon. Right-click the orb and select **Text command** to test `list windows` before enabling microphone input. The command-line entry point is `.\.venv\Scripts\jarvis.exe`.
+Use the text field in the main window to test `list windows` before enabling microphone input. The command-line entry point is `.\.venv\Scripts\jarvis.exe`.
 
 Browser automation uses Microsoft Edge when available. If a Chromium installation is required, run `.\.venv\Scripts\python.exe -m playwright install chromium`. Workflows that manipulate open Office documents depend on the installed desktop applications and their current dialog state.
 
@@ -43,19 +51,19 @@ Browser automation uses Microsoft Edge when available. If a Chromium installatio
 
 | Mode | How to start | Listening behavior |
 | --- | --- | --- |
-| Voice command | Right-click the orb and select **Voice command** | Captures one six-second turn |
-| Voice navigation | Click the idle orb or choose **Voice navigation** | Accepts successive turns without a wake word. The nominal idle threshold is 45 seconds, evaluated after each turn |
-| Hands-free | Choose **Hands-free** | Continues across silent turns. The command filter accepts recognized phrases, known macros and speech addressed to Jarvis |
+| Conversation | Select **Start conversation** or click the idle orb | Accepts successive commands and conversation until stopped, with no repeated spoken prompt |
+| One voice command | Choose **One voice command** | Waits for one utterance and returns to standby after processing |
+| Hands-free commands | Choose **Hands-free commands** | Filters for recognized instructions, known macros and direct address |
 | Microphone test | Choose **Test microphone** | Records an eight-second sample, reports its path and plays it back |
 
-Whisper transcribes desktop commands locally. The current Hands-free entry point still checks for a Vosk directory and may open a folder picker. The default location is `models/vosk-model-small-en-us-0.15`. Set `JARVIS_VOICE_MODEL` to an extracted Vosk directory if needed. Voice navigation uses Whisper directly. Hands-free filtering can accept background speech that resembles a command.
+**Listening** indicates an active input stream. **Hearing you** indicates detected speech. **Transcribing** indicates local Whisper processing. The **Pause before reply** setting controls how long a pause ends a turn. Choose **Quick**, **Natural** or **Relaxed** before starting. The safety limit for uninterrupted audio is approximately 30 seconds. During replies Jarvis monitors for stop where supported. Wait for Listening before giving the next request.
 
-**Mic on** appears after the first audio buffer arrives. The countdown measures the remaining capture interval. **Transcribing** indicates local processing. The orb menu provides **Last voice command**, and **Show main window** opens the session transcript. These records contain recognized commands. Ignored background turns and silent intervals may leave no transcript entry.
+Conversation mode processes recognized speech without a transcript dialog by default. Enable **Review voice transcripts** before starting if the environment contains other speakers. Tool approvals apply separately. The other voice modes retain transcript review except for permitted routine operations. No speech filter authenticates a speaker.
 
 ### A navigation trial
 
 1. Enable **Allow routine controls** if the trial should proceed without confirmation for supported navigation commands.
-2. Click the idle orb. Wait for **Mic on** and say “Open my computer.”
+2. Click the idle orb. Wait for **Listening** and say “Open my computer.”
 3. On successive turns, say “Go to C drive” and “Go back.” Check the Explorer address after each action.
 4. Say “Stop.” Check for **Voice stop** and compare the last recognized command with the spoken phrase.
 

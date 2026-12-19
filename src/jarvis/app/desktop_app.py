@@ -1,17 +1,16 @@
 """Windows desktop interface for the shared assistant runtime."""
-import os
 import queue
 import threading
 import tkinter as tk
 from datetime import datetime
-from tkinter import filedialog, messagebox, ttk
+from tkinter import messagebox, ttk
 
 from ..agent.commands import match_command, match_front_command, strip_address
 from ..agent.intents import COMPUTER_WORDS, split_actions
 from ..agent.listening import is_command, wants_to_exit, wants_to_stop
 from ..agent.navigation_commands import NAVIGATION_TOOLS
 from ..agent.router import route_command
-from ..config import VOSK_MODEL, WHISPER_MODEL, Settings
+from ..config import WHISPER_MODEL, Settings
 from ..tools.actions import routine_query
 from .factory import create_agent
 from .notifications import notify_reminder
@@ -19,8 +18,7 @@ from .side_overlay import SideOverlay
 from .tray import Tray
 from .voice_orb import VoiceOrb
 
-FOLLOW_UP_SECONDS = 6
-IDLE_LIMIT_SECONDS = 45  # this long with nothing said, and the wake word is needed again
+TURN_PAUSES = {"Quick": 4, "Natural": 6, "Relaxed": 11}
 ROUTINE_VOICE = NAVIGATION_TOOLS | {"read_screen", "understand_screen", "describe_screen", "show_numbers",
                                     "find_on_screen", "system_info", "open_folder"}
 
@@ -37,9 +35,14 @@ class DesktopApp:
         self.busy = False
         self.last_voice = ""
         self.session_end = ""
-        self.voice_path = tk.StringVar(value=os.getenv(
-            "JARVIS_VOICE_MODEL", str(VOSK_MODEL) if VOSK_MODEL.is_dir() else ""))
+        self.turn_pause = tk.StringVar(value="Natural")
+        self.review = tk.BooleanVar(value=False)
+        self.review_transcripts = True
+        self.conversing = False
         self.speaking = tk.BooleanVar(value=True)
+        self.speak_enabled = True
+        self.speaking.trace_add("write", self._update_voice_settings)
+        self.review.trace_add("write", self._update_voice_settings)
         self.routine = tk.BooleanVar(value=False)
         self.status = tk.StringVar(value="Ready")
         self.settings = Settings.load()
@@ -49,37 +52,11 @@ class DesktopApp:
         self.daily_briefing = tk.BooleanVar(value=self.agent.store.briefing_enabled())
         self.agent.progress = lambda name: self.events.put(("status", "Running · " + name.replace("_", " ")))
         hotkey = self.agent.stop.start_hotkey()
-        root.title("Jarvis")
-        root.geometry("780x550")
+        root.title("Jarvis  |  Conversation and settings")
+        root.geometry("950x620")
+        root.minsize(830, 585)
         root.protocol("WM_DELETE_WINDOW", self.close)
-        frame = ttk.Frame(root, padding=12)
-        frame.pack(fill="both", expand=True)
-        self.orb = VoiceOrb(frame, self.orb_click, self.status)
-        self.orb.pack()
-        ttk.Label(frame, text=f"{self.settings.provider} · {self.settings.model}").pack(anchor="w")
-        self.log = tk.Text(frame, state="disabled", wrap="word")
-        self.log.pack(fill="both", expand=True, pady=8)
-        row = ttk.Frame(frame)
-        row.pack(fill="x")
-        self.entry = ttk.Entry(row)
-        self.entry.pack(side="left", fill="x", expand=True)
-        self.entry.bind("<Return>", lambda _: self.submit())
-        self.send = ttk.Button(row, text="Send", command=self.submit)
-        self.send.pack(side="left", padx=4)
-        ttk.Button(row, text="Stop", command=self.stop).pack(side="left")
-        controls = ttk.Frame(frame)
-        controls.pack(fill="x", pady=8)
-        ttk.Button(controls, text="Voice model", command=self.choose_model).pack(side="left")
-        self.mic = ttk.Button(controls, text="Record voice", command=self.record)
-        self.mic.pack(side="left", padx=4)
-        self.handsfree = ttk.Button(controls, text="Hands-free", command=self.listen_handsfree)
-        self.handsfree.pack(side="left", padx=4)
-        self.test_mic = ttk.Button(controls, text="Test microphone", command=self.test_microphone)
-        self.test_mic.pack(side="left", padx=4)
-        ttk.Checkbutton(controls, text="Speak responses", variable=self.speaking).pack(side="left")
-        ttk.Checkbutton(controls, text="Allow routine controls", variable=self.routine,
-                        command=self.set_routine).pack(side="left", padx=4)
-        ttk.Label(controls, textvariable=self.status).pack(side="right")
+        self._build_window()
         if not hotkey:
             self.append("Global stop hotkey unavailable. Use the Stop button.")
         else:
@@ -89,19 +66,87 @@ class DesktopApp:
         self.tray = Tray(self.events)
         self.tray.start()
         self._last_reminder_poll = 0.0
-        root.withdraw()
         root.after(50, self.poll)
+
+    def _build_window(self):
+        bg, panel, ink, muted, accent = "#0a1120", "#101827", "#edf5ff", "#abc0d7", "#62e4d0"
+        self.root.configure(bg=bg)
+        self.root.option_add("*Font", "{Segoe UI} -15")
+        sidebar = tk.Frame(self.root, bg=panel, width=288)
+        sidebar.pack(side="left", fill="y")
+        sidebar.pack_propagate(False)
+        frame = tk.Frame(self.root, bg=bg, padx=24, pady=20)
+        frame.pack(side="right", fill="both", expand=True)
+
+        def button(parent, title, command, colour=ink, fill="#21334b"):
+            return tk.Button(parent, text=title, command=command, fg=colour, bg=fill,
+                             activeforeground=bg, activebackground=accent, relief="flat",
+                             bd=0, padx=12, pady=8, cursor="hand2", disabledforeground="#8495ac")
+
+        def heading(title):
+            tk.Label(frame, text=title, bg=bg, fg=ink, font=("Segoe UI", -23, "bold")).pack(anchor="w")
+
+        self.orb = VoiceOrb(sidebar, self.orb_click, self.status)
+        self.orb.pack()
+        self.conversation = button(sidebar, "Start conversation", lambda: self.record(navigation=True), bg, accent)
+        self.conversation.pack(fill="x", padx=18, pady=5)
+        button(sidebar, "Stop", self.stop, "#ffc1bd", "#462631").pack(fill="x", padx=18)
+        self.mic = button(sidebar, "One voice command", self.record)
+        self.mic.pack(fill="x", padx=18, pady=5)
+        self.handsfree = button(sidebar, "Hands-free commands", self.listen_handsfree)
+        self.handsfree.pack(fill="x", padx=18)
+        button(sidebar, "Exit Jarvis", self.close).pack(side="bottom", fill="x", padx=18, pady=12)
+        button(sidebar, "Hide to orb", self.root.withdraw).pack(side="bottom", fill="x", padx=18)
+
+        heading("Conversation")
+        tk.Label(frame, text=f"{self.settings.provider}  /  {self.settings.model}     ·     Whisper English",
+                 bg=bg, fg=accent).pack(anchor="w", pady=(2, 10))
+        self.log = tk.Text(frame, state="disabled", wrap="word", height=4, width=30, bg=panel,
+                           fg=ink, bd=0, padx=14, pady=12, spacing3=5, relief="flat")
+        self.log.pack(fill="both", expand=True)
+        row = tk.Frame(frame, bg=bg)
+        row.pack(fill="x", pady=12)
+        self.entry = tk.Entry(row, bg="#1b2a40", fg=ink, insertbackground=ink, relief="flat")
+        self.entry.pack(side="left", fill="both", expand=True, padx=(0, 8))
+        self.entry.bind("<Return>", lambda _: self.submit())
+        self.send = button(row, "Send", self.submit)
+        self.send.pack(side="left")
+        heading("Settings")
+        controls = tk.Frame(frame, bg=bg)
+        controls.pack(fill="x", pady=6)
+        for i, (title, var, command) in enumerate((
+                ("Speak responses", self.speaking, None), ("Allow routine controls", self.routine, self.set_routine),
+                ("Review voice transcripts", self.review, None),
+                ("Daily briefing", self.daily_briefing, self.set_daily_briefing))):
+            tk.Checkbutton(controls, text=title, variable=var, command=command, bg=bg, fg=ink, selectcolor=panel,
+                           activebackground=bg, activeforeground=accent).grid(row=i // 2, column=i % 2, sticky="w")
+        options = tk.Frame(frame, bg=bg)
+        options.pack(fill="x")
+        tk.Label(options, text="Pause before reply", fg=muted, bg=bg).pack(side="left")
+        self.pace = ttk.Combobox(options, textvariable=self.turn_pause, values=list(TURN_PAUSES),
+                                 state="readonly", width=10)
+        self.pace.pack(side="left", padx=8)
+        self.test_mic = button(options, "Test microphone", self.test_microphone)
+        self.test_mic.pack(side="right")
+        tk.Label(frame, text="Conversation stays on until stopped. Sensitive actions require approval.",
+                 bg=bg, fg=muted, wraplength=455, justify="left").pack(anchor="w", pady=(8, 0))
+        self.session_buttons = (self.send, self.mic, self.handsfree, self.test_mic, self.conversation)
 
     def orb_click(self):
         if not self.busy:
             self.record(navigation=True)
-        elif self.status.get().lower().startswith(("recording", "listening", "mic on", "starting mic", "transcribing")):
+        elif self.status.get() in {"Listening", "Hearing you", "Starting mic", "Transcribing"} or (
+                self.status.get().startswith("Recording")):
             self.stop()
         else:
             self.agent.stop.toggle_pause()
 
     def set_routine(self):
         self.agent.controls.routine_enabled = self.routine.get()
+
+    def _update_voice_settings(self, *_):
+        self.speak_enabled = self.speaking.get()
+        self.review_transcripts = self.review.get() or not self.conversing
 
     def show_last_voice(self):
         messagebox.showinfo("Last voice command", self.last_voice or "No command heard in this session.",
@@ -159,12 +204,6 @@ class DesktopApp:
         self.log.see("end")
         self.log.configure(state="disabled")
 
-    def choose_model(self):
-        path = filedialog.askdirectory(title="Select the extracted Vosk model directory")
-        if path:
-            self.voice_path.set(path)
-            self.append("Voice model selected.")
-
     def submit(self):
         if self.busy:
             return
@@ -176,13 +215,7 @@ class DesktopApp:
     def record(self, *, navigation=False, handsfree=False):
         if self.busy:
             return
-        if not handsfree:
-            self.begin(voice=str(WHISPER_MODEL), navigation=navigation)
-            return
-        if not self.voice_path.get():
-            self.choose_model()
-        if self.voice_path.get():
-            self.begin(voice=self.voice_path.get(), navigation=navigation, handsfree=handsfree)
+        self.begin(voice=str(WHISPER_MODEL), navigation=navigation, handsfree=handsfree)
 
     def listen_handsfree(self):
         self.record(handsfree=True)
@@ -218,6 +251,9 @@ class DesktopApp:
         if text:
             self.append("You: " + text)
         speak_replies = self.speaking.get()
+        self.conversing = navigation
+        self._update_voice_settings()
+        self.silence_blocks = TURN_PAUSES[self.turn_pause.get()]
 
         def work():
             try:
@@ -250,26 +286,26 @@ class DesktopApp:
         self.session_end = ""
         self.agent.stop.event.clear()
         self.agent.stop.paused.clear()
-        for button in (self.send, self.mic, self.handsfree, self.test_mic):
+        for button in self.session_buttons:
             button.configure(state="disabled")
+        self.pace.configure(state="disabled")
         self.status.set(status)
 
     def unlock_controls(self):
         self.busy = False
-        for button in (self.send, self.mic, self.handsfree, self.test_mic):
+        for button in self.session_buttons:
             button.configure(state="normal")
         if self.agent.stop.event.is_set() and not self.session_end:
             self.session_end = "Stopped"
+        self.pace.configure(state="readonly")
         self.status.set(self.session_end or "Ready")
 
     def listen_turn(self, voice):
         from ..voice.recognition import listen_for
 
-        def progress(left):
-            self.events.put(("status", f"Mic on · {left}s" if left else "Transcribing"))
-
         self.events.put(("status", "Starting mic"))
-        return listen_for(voice, self.agent.stop.event, seconds=FOLLOW_UP_SECONDS, progress=progress)
+        return listen_for(voice, self.agent.stop.event, silence_blocks=self.silence_blocks,
+                          progress=lambda state: self.events.put(("status", state)))
 
     def voice_stopped(self, transcript):
         self.events.put(("heard", transcript))
@@ -295,7 +331,7 @@ class DesktopApp:
                 speak(response, self.agent.stop.event)
 
     def run_spoken(self, request, speak_replies):
-        """Show a transcript, have it reviewed unless it only moves around with routine controls on, and run it."""
+        """Review speech according to the session mode. Tool approvals always apply."""
         text = strip_address(request).strip(" .!?")
         if wants_to_stop(request):
             self.voice_stopped(request)
@@ -308,7 +344,7 @@ class DesktopApp:
             return
         parts = split_actions(text)
         routine = self.agent.controls.routine_enabled
-        if (routine and len(parts) == 1 and COMPUTER_WORDS.search(text)
+        if (self.review_transcripts and routine and len(parts) == 1 and COMPUTER_WORDS.search(text)
                 and not match_command(text) and not match_front_command(text, 0)):
             from ..voice.synthesis import monitor_stop
             with monitor_stop(self.agent.stop.event, self.voice_stopped):
@@ -319,23 +355,17 @@ class DesktopApp:
                 request = translated
                 parts = [translated]
         routine = routine and all(_routine(match_command(part)) for part in parts)
-        if routine or self.review_voice(request):
+        if routine or not self.review_transcripts or self.review_voice(request):
             self.respond(request, speak_replies, interruptible=True)
 
     def follow_up(self, voice, speak_replies, always=False):
-        """Keep listening with no name needed. Always-on mode acts only on speech that is plainly a command."""
+        """Continue the conversation or filter for commands until the user ends the session."""
         stop = self.agent.stop.event
-        if speak_replies and not always:
-            from ..voice.synthesis import speak_interruptible
-            self.events.put(("status", "Speaking"))
-            speak_interruptible("What next?", stop, self.voice_stopped)
-        quiet = 0
-        while not stop.is_set() and (always or quiet < IDLE_LIMIT_SECONDS):
+        while not stop.is_set():
             request = self.listen_turn(voice)
             if stop.is_set():
                 return
             if not request:
-                quiet += FOLLOW_UP_SECONDS
                 continue
             if wants_to_stop(request) or wants_to_exit(request):
                 self.run_spoken(request, speak_replies)
@@ -343,10 +373,7 @@ class DesktopApp:
             known = self.agent.macros.library.names() if self.agent.macros is not None else ()
             if always and not is_command(request, known):
                 continue  # overheard talk is not a command
-            quiet = 0
-            self.run_spoken(request, speak_replies)
-        if not stop.is_set():
-            self.events.put(("ended", "Idle timeout"))
+            self.run_spoken(request, self.speak_enabled if self.conversing else speak_replies)
 
     def review_voice(self, request):
         """Require review of a spoken transcript before it can trigger actions."""

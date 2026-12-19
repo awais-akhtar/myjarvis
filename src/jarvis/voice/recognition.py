@@ -68,20 +68,48 @@ def listen(model_path: str):
     return " ".join(s for s in segments if s)
 
 
-def listen_for(model_path: str, stop_event, seconds: int = 6, progress=None):
-    """Capture a bounded microphone turn and transcribe it locally."""
+BLOCK = 2048  # 128 ms at 16 kHz, four Silero frames
+MAX_SPEECH_BLOCKS = 235  # roughly 30 seconds of uninterrupted speech
+
+
+def listen_for(model_path: str, stop_event, progress=None, silence_blocks=6):
+    """Wait for speech, retaining its onset, and decode only after a natural pause."""
+    import numpy as np
     import sounddevice as sd
+    from faster_whisper.vad import get_vad_model
+
+    vad = get_vad_model()
+    recent = deque(maxlen=8)
     frames = []
-    with sd.RawInputStream(samplerate=16000, blocksize=4000, channels=1, dtype="int16") as stream:
-        for index in range(seconds * 4):
-            if stop_event.is_set():
-                raise InterruptedError("Recording stopped")
-            data, _overflow = stream.read(4000)
-            frames.append(bytes(data))
-            if progress and (index == 0 or (index + 1) % 4 == 0):
-                progress(seconds - (index + 1) // 4)
+    quiet = 0
+    with sd.RawInputStream(samplerate=16000, blocksize=BLOCK, channels=1, dtype="int16") as stream:
+        while not stop_event.is_set():
+            data, overflow = stream.read(BLOCK)
+            if overflow and frames:
+                raise RuntimeError("Microphone audio was interrupted. Please repeat the request.")
+            if not recent and progress:
+                progress("Listening")
+            recent.append(bytes(data))
+            audio = np.frombuffer(b"".join(recent), dtype=np.int16).astype(np.float32) / 32768
+            audio *= min(10.0, 0.85 / max(float(np.max(np.abs(audio))), 0.001))
+            probability = float(np.max(vad(audio).reshape(-1)[-4:]))
+            if not frames:
+                if probability < 0.5:
+                    continue
+                frames.extend(recent)
+                if progress:
+                    progress("Hearing you")
+                continue
+            frames.append(recent[-1])
+            quiet = quiet + 1 if probability < 0.32 else 0
+            if quiet >= silence_blocks:
+                break
+            if len(frames) >= MAX_SPEECH_BLOCKS:
+                raise RuntimeError("Long continuous audio. Please pause between requests.")
     if stop_event.is_set():
         raise InterruptedError("Recording stopped")
+    if progress:
+        progress("Transcribing")
     return transcribe_pcm(b"".join(frames))
 
 

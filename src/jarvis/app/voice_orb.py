@@ -71,7 +71,7 @@ class VoiceOrb(tk.Canvas):
                               image=self.frames[self.index % len(self.frames)])
             state = self.status.get().lower()
             colour = "#e6f4ff"
-            if state.startswith(("mic on", "recording")):
+            if state.startswith(("listening", "hearing", "recording")):
                 colour = "#65ffca"
             elif state in {"stopped", "voice stop", "stopping", "paused"}:
                 colour = "#ffc579"
@@ -79,6 +79,6 @@ class VoiceOrb(tk.Canvas):
                 self.create_rectangle(1, 117, 139, 139, fill="#101827", outline="")
             self.create_text(70 if self.compact else 130, 128 if self.compact else 237,
                              text=self.status.get(), fill=colour,
-                             font=("Segoe UI", 10))
+                             font=("Segoe UI", -13 if self.compact else -15))
             self.index += 2 if "speaking" in state or "working" in state else 1
         self.after(100, self._animate)

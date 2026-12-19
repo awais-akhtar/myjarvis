@@ -26,7 +26,7 @@ The silent video reconstructs the fixture from its rendered states, timestamped 
 
 | Check | Observation | Limit of inference |
 | --- | --- | --- |
-| Unit discovery after the voice interface changes | 484 tests passed in 13.739 seconds | Includes simulated audio and application responses |
+| Unit discovery for the v0.1.0 conversation interface | 487 tests passed in 13.383 seconds | Includes simulated audio and application responses |
 | Ruff on the changed voice and interface modules and navigation tests | Passed | Static checks do not measure interaction quality |
 | Joint OCR and vision | Windows OCR extracted three lines from a synthetic error dialog. Local Qwen identified a full disk and the Retry and Cancel buttons | One constructed example, without a live application failure |
 | Explorer state | A temporary Reports folder opened. Back restored the original path, which the check compared with the expected directory | One navigation sequence |
@@ -34,7 +34,9 @@ The silent video reconstructs the fixture from its rendered states, timestamped 
 | Process policy | The routine regional-format query returned Windows locale information. Appending a second command required review | One execution and one policy check |
 | Synthetic speech | Whisper transcribed a drive-navigation sequence and detected an isolated stop in simulated microphone input | Synthetic speech excludes microphone placement, room noise and speaker variation |
 
-The current session interface adds a microphone countdown, a last-command view and a voice-stop indicator. The previous live status trace showed microphone buffers, two location actions, a window-list request, Back and a return to Ready. That trace omitted the transcript and cancellation source. It cannot distinguish a spoken stop from an orb click or a hotkey.
+The session interface displays listening, speech detection, transcription and playback states. The previous live status trace showed microphone buffers, two location actions, a window-list request, Back and a return to Ready. That trace omitted the transcript and cancellation source. It cannot distinguish a spoken stop from an orb click or a hotkey.
+
+The variable-length recording check used synthesized Windows speech and local Whisper. It recovered a standalone stop and the complete 9.6-second question about planetary motion. A separate two-turn Qwen test initially routed a greeting to an action. After routing conversational remarks without tools, the model recovered the name Sam from the previous turn. Both are regression examples. Neither establishes reliable speech capture in an occupied room.
 
 ## Speech and interruption
 

@@ -70,6 +70,16 @@ def needs_tools(request: str) -> bool:
     return bool(requested_verbs(request) or COMPUTER_WORDS.search(request))
 
 
+def conversational_turn(request: str) -> bool:
+    """Keep social remarks and ordinary questions out of the desktop command picker."""
+    if needs_tools(request):
+        return False
+    return bool(re.match(
+        r"^(?:hello|hi|hey|good (?:morning|evening|afternoon)|my name is|i(?:'m| am)|"
+        r"how|what|where|who|why|when|which|tell me|explain|thanks?|thank you|"
+        r"and what|and how|go on|continue|yes|no|that sounds)\b", request, re.I))
+
+
 def requested_actions(request: str) -> int:
     """Estimate explicit action clauses for a fresh task."""
     return len(requested_verbs(request))

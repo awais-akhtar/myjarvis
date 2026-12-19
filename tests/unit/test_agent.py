@@ -32,6 +32,16 @@ class AgentTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_conversation_remembers_follow_up_without_control_tools(self):
+        agent = Agent(None, {}, self.store, Stop(), lambda *_: False, planning=True)
+        with patch.object(agent, "_complete", side_effect=[Reply("Hello Sam", []), Reply("Sam", [])]) as model, \
+                patch("jarvis.agent.loop.route_command") as route:
+            agent.run("Hello Jarvis, my name is Sam.")
+            self.assertEqual(agent.run("What name did I just tell you?"), "Sam")
+        route.assert_not_called()
+        self.assertEqual(model.call_args.kwargs["schemas"], [])
+        self.assertEqual(model.call_args.args[0][-2]["content"], "Hello Sam")
+
     def test_denied_write_never_executes(self):
         model = FakeModel([Reply("", [Call("1", "write_file", {"path": "x", "text": "test"})]),
                            Reply("Declined", [])])
