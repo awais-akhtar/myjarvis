@@ -1,0 +1,31 @@
+"""The keys and shortcuts Jarvis may send to a window: one table shared by the tool and the command parser."""
+
+# Name -> the keys pressed together. Only navigation, editing and common application shortcuts belong here.
+KEY_SEQUENCES = {
+    "enter": ("enter",), "tab": ("tab",), "escape": ("esc",), "backspace": ("backspace",), "delete": ("delete",),
+    "up": ("up",), "down": ("down",), "left": ("left",), "right": ("right",),
+    "home": ("home",), "end": ("end",), "pageup": ("pageup",), "pagedown": ("pagedown",), "f5": ("f5",),
+    "alt+left": ("alt", "left"), "alt+right": ("alt", "right"), "alt+tab": ("alt", "tab"),
+    "win+left": ("win", "left"), "win+right": ("win", "right"), "win+up": ("win", "up"), "win+down": ("win", "down"),
+    "win+d": ("win", "d"), "win+e": ("win", "e"), "win+r": ("win", "r"), "win+i": ("win", "i"),
+    "win+s": ("win", "s"), "win+a": ("win", "a"), "win+n": ("win", "n"), "win+v": ("win", "v"),
+    "win+tab": ("win", "tab"), "win+m": ("win", "m"), "win+period": ("win", "."), "win+shift+s": ("win", "shift", "s"),
+    "ctrl+shift+esc": ("ctrl", "shift", "esc"), "ctrl+shift+t": ("ctrl", "shift", "t"),
+    "ctrl+shift+s": ("ctrl", "shift", "s"), "ctrl+shift+n": ("ctrl", "shift", "n"),
+    "ctrl+tab": ("ctrl", "tab"), "ctrl+shift+tab": ("ctrl", "shift", "tab"), "ctrl+home": ("ctrl", "home"),
+    "ctrl+end": ("ctrl", "end"), "ctrl+backspace": ("ctrl", "backspace"), "ctrl+0": ("ctrl", "0"),
+    "ctrl+f5": ("ctrl", "f5"), "f2": ("f2",), "f3": ("f3",), "f6": ("f6",), "f11": ("f11",),
+    "alt+d": ("alt", "d"), "alt+home": ("alt", "home"), "alt+enter": ("alt", "enter"), "alt+equals": ("alt", "="),
+    "f1": ("f1",), "f7": ("f7",), "shift+f5": ("shift", "f5"), "shift+f10": ("shift", "f10"),
+    "ctrl+space": ("ctrl", "space"), "shift+space": ("shift", "space"), "ctrl+1": ("ctrl", "1"),
+    "ctrl+pageup": ("ctrl", "pageup"), "ctrl+pagedown": ("ctrl", "pagedown"),
+    "ctrl+shift+home": ("ctrl", "shift", "home"), "ctrl+shift+end": ("ctrl", "shift", "end"),
+    **{f"ctrl+{n}": ("ctrl", str(n)) for n in range(2, 10)},
+    **{letter: (letter,) for letter in "cfjklmt"},
+    "shift+.": ("shift", "."), "shift+,": ("shift", ","), "shift+n": ("shift", "n"), "f9": ("f9",), "f12": ("f12",),
+    **{f"ctrl+shift+{last}": ("ctrl", "shift", last) for last in ("o", "b", "a", "w", "delete")},
+    "ctrl+[": ("ctrl", "["), "ctrl+]": ("ctrl", "]"),
+    "win+shift+left": ("win", "shift", "left"), "win+shift+right": ("win", "shift", "right"),
+    "ctrl+enter": ("ctrl", "enter"), "ctrl+plus": ("ctrl", "="), "ctrl+minus": ("ctrl", "-"),
+    **{f"ctrl+{letter}": ("ctrl", letter) for letter in "abcdefghijklmnoprstuvwxyz"},
+}

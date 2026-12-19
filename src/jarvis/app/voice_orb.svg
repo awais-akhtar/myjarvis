@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+            <defs>
+              <clipPath id="live-voice-sphere-clip"><circle cx="120" cy="120" r="118" /></clipPath>
+              <radialGradient id="live-voice-depth" cx=".5" cy=".42" r=".62"><stop stop-color="#2a2566"/><stop offset=".62" stop-color="#14123a"/><stop offset="1" stop-color="#070716"/></radialGradient>
+              <linearGradient id="live-voice-pink" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#7b2cff" stop-opacity="0"/><stop offset=".35" stop-color="#d23cff"/><stop offset=".7" stop-color="#ff2d75"/><stop offset="1" stop-color="#ff8a5c" stop-opacity="0"/></linearGradient>
+              <linearGradient id="live-voice-cyan" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#2dffd5" stop-opacity="0"/><stop offset=".35" stop-color="#25f0e0"/><stop offset=".72" stop-color="#1e7bff"/><stop offset="1" stop-color="#5b3dff" stop-opacity="0"/></linearGradient>
+              <linearGradient id="live-voice-aqua" x1="1" y1="0" x2="0" y2="1"><stop stop-color="#3df5ff" stop-opacity="0"/><stop offset=".4" stop-color="#38b6ff"/><stop offset=".75" stop-color="#6a4bff"/><stop offset="1" stop-color="#c93bff" stop-opacity="0"/></linearGradient>
+              <linearGradient id="live-voice-violet" x1="1" y1="1" x2="0" y2="0"><stop stop-color="#ff4fa3" stop-opacity="0"/><stop offset=".4" stop-color="#b44cff"/><stop offset=".75" stop-color="#3f6bff"/><stop offset="1" stop-color="#2de0ff" stop-opacity="0"/></linearGradient>
+              <radialGradient id="live-voice-core"><stop stop-color="#fff"/><stop offset=".22" stop-color="#e9f6ff" stop-opacity=".9"/><stop offset=".55" stop-color="#8fb8ff" stop-opacity=".32"/><stop offset="1" stop-color="#8f7bff" stop-opacity="0"/></radialGradient>
+              <linearGradient id="live-voice-gloss" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".42"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+              <radialGradient id="live-voice-rim" r=".5"><stop offset=".8" stop-color="#8fb4ff" stop-opacity="0"/><stop offset=".95" stop-color="#8fa8ff" stop-opacity=".28"/><stop offset="1" stop-color="#d8e6ff" stop-opacity=".75"/></radialGradient>
+            </defs>
+            <g clip-path="url(#live-voice-sphere-clip)">
+              <circle cx="120" cy="120" r="118" fill="url(#live-voice-depth)" />
+              <g>
+                <path d="M30 132C48 70 112 44 164 66c36 16 52 46 46 68-30-34-66-40-98-22-30 17-56 30-82 20Z" fill="url(#live-voice-pink)" />
+                <path d="M34 96c36-6 62 14 86 40 26 28 52 40 90 22-12 40-56 62-100 48-48-15-78-62-76-110Z" fill="url(#live-voice-cyan)" />
+                <path d="M92 36c48-6 100 30 108 82 6 38-14 72-46 84 18-38 12-70-14-96-24-25-46-40-48-70Z" fill="url(#live-voice-aqua)" />
+                <path d="M150 206c-48 12-106-20-116-70-8-40 14-76 48-90-14 40-6 70 20 92 28 24 48 40 48 68Z" fill="url(#live-voice-violet)" />
+                <path d="M52 124c26-22 52-18 70-4 20 15 42 17 66-4-10 30-38 46-68 38-28-8-42-24-68-30Z" fill="url(#live-voice-cyan)" />
+                <circle cx="120" cy="120" r="54" fill="url(#live-voice-core)" />
+              </g>
+              <ellipse cx="106" cy="44" rx="64" ry="28" fill="url(#live-voice-gloss)" transform="rotate(-18 106 44)" />
+              <circle cx="120" cy="120" r="118" fill="url(#live-voice-rim)" />
+            </g>
+          </svg>

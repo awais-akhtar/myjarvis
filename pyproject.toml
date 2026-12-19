@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "myjarvis"
+version = "0.1.0"
+description = "A local-first Windows assistant with model-independent desktop tools"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+windows = ["pywinauto>=0.6.8; sys_platform == 'win32'", "pyautogui>=0.9.54; sys_platform == 'win32'", "pycaw; sys_platform == 'win32'", "Pillow>=10; sys_platform == 'win32'", "pystray==0.19.5; sys_platform == 'win32'"]
+voice = ["vosk>=0.3.45", "sounddevice>=0.4.6", "numpy>=1.24", "resvg-py>=0.5.0", "faster-whisper>=1.2.1"]
+browser = ["playwright>=1.40"]
+local = ["llama-cpp-python==0.3.21"]
+
+[project.scripts]
+jarvis = "jarvis.app.cli:main"
+jarvis-desktop = "jarvis.app.desktop_app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+jarvis = ["app/voice_orb.svg"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# Embedded PowerShell scripts keep their natural line length.
+"src/jarvis/voice/synthesis.py" = ["E501"]

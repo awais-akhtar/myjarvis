@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.env
+.jarvis/
+models/
+!src/jarvis/models/
+.runtime/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+recordings/
+artifacts/
+# files Jarvis creates in its workspace
+/presentations/
+/documents/
+/screenshots/
+~$*
