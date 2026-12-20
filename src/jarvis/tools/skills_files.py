@@ -81,7 +81,12 @@ def _count(number: int, word: str) -> str:
 
 
 def _is_link(path) -> bool:
-    return os.path.islink(path) or os.path.isjunction(path)
+    """Inspect the link itself, including Windows junctions on Python 3.11."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", None) == stat.IO_REPARSE_TAG_MOUNT_POINT
 
 
 def _attributes(info) -> int:
@@ -160,7 +165,7 @@ class FileSkills:
                         if time.monotonic() > deadline:
                             raise OutOfTime
                         try:
-                            if entry.is_symlink() or entry.is_junction():
+                            if _is_link(entry.path):
                                 continue
                             info = entry.stat(follow_symlinks=False)
                             if _attributes(info) & HIDDEN_OR_SYSTEM or entry.name.lower() == "desktop.ini":
