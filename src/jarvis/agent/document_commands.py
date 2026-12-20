@@ -26,6 +26,13 @@ def wants_summary(text: str) -> bool:
 
 def match_document(text: str) -> Call | None:
     text = text.strip().rstrip(".?!")
+    pdf = r"([\w .()\\/-]+?\.pdf)"
+    if m := re.fullmatch(rf"(?:merge|combine) {pdf} (?:and|with) {pdf} (?:as|into) {pdf}", text, re.I):
+        return Call("direct", "edit_pdf", {"action": "merge", "source": m[1], "other": m[2], "path": m[3]})
+    if m := re.fullmatch(rf"(extract|rotate|remove|stamp) pages? (\d+)(?: *(?:to|through|-) *(\d+))? "
+                         rf"(?:of|from|in) {pdf}(?: with (.+?))? (?:as|into|and save as) {pdf}", text, re.I):
+        return Call("direct", "edit_pdf", {"action": m[1].lower(), "first": int(m[2]), "last": int(m[3] or m[2]),
+                                           "source": m[4], "text": m[5] or "", "path": m[6]})
     if found := _SUMMARY.fullmatch(text) or _READ.fullmatch(text):
         return Call("direct", "read_text", {"path": found["file"].strip()})
     if found := _PAGE.fullmatch(text):

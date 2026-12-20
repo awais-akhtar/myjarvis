@@ -147,7 +147,8 @@ def select_search_controls(agent, request, handle, value, observation):
     except (ValueError, RuntimeError):
         return None
     return (reply.calls[0].arguments if len(reply.calls) == 1
-            and reply.calls[0].name == "select_controls" else None)
+            and reply.calls[0].name == "select_controls" and {"field", "button"} <= set(reply.calls[0].arguments)
+            else None)
 
 
 def selected_search_steps(entries, selections, inventory, request):

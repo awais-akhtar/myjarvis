@@ -1,26 +1,29 @@
 """Windows desktop interface for the shared assistant runtime."""
+import contextlib
 import queue
+import sqlite3
 import threading
 import tkinter as tk
 from datetime import datetime
 from tkinter import messagebox, ttk
 
-from ..agent.commands import match_command, strip_address
+from ..agent.commands import match_command, match_front_command, strip_address
 from ..agent.intents import split_actions
 from ..agent.listening import is_command, wants_to_exit, wants_to_stop
 from ..agent.navigation_commands import NAVIGATION_TOOLS
 from ..agent.wake import WAKE_ONLY
 from ..config import WHISPER_MODEL, Settings
 from ..tools.actions import routine_query
+from .dashboard import build
 from .factory import create_agent
+from .hang_watch import watch as watch_for_hangs
 from .notifications import notify_reminder
 from .side_overlay import SideOverlay
 from .tray import Tray
-from .voice_orb import VoiceOrb
 
 TURN_PAUSES = {"Quick": 4, "Natural": 6, "Relaxed": 11}
 ROUTINE_VOICE = NAVIGATION_TOOLS | {"read_screen", "understand_screen", "describe_screen", "show_numbers",
-                                    "find_on_screen", "system_info", "open_folder"}
+                                    "find_on_screen", "system_info", "open_folder", "steer_scroll"}
 
 
 def _routine(call):
@@ -43,17 +46,24 @@ class DesktopApp:
         self.speaking.trace_add("write", self._update_voice_settings)
         self.review.trace_add("write", self._update_voice_settings)
         self.routine = tk.BooleanVar(value=False)
+        self.allow_all = tk.BooleanVar(value=False)  # never saved: every start asks again
+        self.allow_everything = False  # the worker thread reads this plain copy of the tick
         self.status = tk.StringVar(value="Ready")
         self.settings = Settings.load()
         self._partial_start = None
         self.agent = create_agent(self.settings, self.request_approval)
+        self.agent.extras.start_background()
+        threading.Thread(target=self._warm_up, daemon=True).start()
+        from ..voice.synthesis import use as use_voice
+        use_voice(self.agent.extras.voice)
+        watch_for_hangs(root, self.settings.data_dir / "hangs.log")
         self.agent.model.on_delta = lambda value: self.events.put(("partial", value))
         self.daily_briefing = tk.BooleanVar(value=self.agent.store.briefing_enabled())
         self.agent.progress = lambda name: self.events.put(("status", "Running · " + name.replace("_", " ")))
         hotkey = self.agent.stop.start_hotkey()
-        root.title("Jarvis  |  Conversation and settings")
-        root.geometry("950x620")
-        root.minsize(830, 585)
+        root.title("Jarvis  |  Command Center")
+        root.geometry("1120x740")
+        root.minsize(960, 640)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self._build_window()
         if not hotkey:
@@ -68,68 +78,7 @@ class DesktopApp:
         root.after(50, self.poll)
 
     def _build_window(self):
-        bg, panel, ink, muted, accent = "#0a1120", "#101827", "#edf5ff", "#abc0d7", "#62e4d0"
-        self.root.configure(bg=bg)
-        self.root.option_add("*Font", "{Segoe UI} -15")
-        sidebar = tk.Frame(self.root, bg=panel, width=288)
-        sidebar.pack(side="left", fill="y")
-        sidebar.pack_propagate(False)
-        frame = tk.Frame(self.root, bg=bg, padx=24, pady=20)
-        frame.pack(side="right", fill="both", expand=True)
-
-        def button(parent, title, command, colour=ink, fill="#21334b"):
-            return tk.Button(parent, text=title, command=command, fg=colour, bg=fill,
-                             activeforeground=bg, activebackground=accent, relief="flat",
-                             bd=0, padx=12, pady=8, cursor="hand2", disabledforeground="#8495ac")
-
-        def heading(title):
-            tk.Label(frame, text=title, bg=bg, fg=ink, font=("Segoe UI", -23, "bold")).pack(anchor="w")
-
-        self.orb = VoiceOrb(sidebar, self.orb_click, self.status)
-        self.orb.pack()
-        self.conversation = button(sidebar, "Start conversation", lambda: self.record(navigation=True), bg, accent)
-        self.conversation.pack(fill="x", padx=18, pady=5)
-        button(sidebar, "Stop", self.stop, "#ffc1bd", "#462631").pack(fill="x", padx=18)
-        self.mic = button(sidebar, "One voice command", self.record)
-        self.mic.pack(fill="x", padx=18, pady=5)
-        self.handsfree = button(sidebar, "Hands-free commands", self.listen_handsfree)
-        self.handsfree.pack(fill="x", padx=18)
-        button(sidebar, "Exit Jarvis", self.close).pack(side="bottom", fill="x", padx=18, pady=12)
-        button(sidebar, "Hide to orb", self.root.withdraw).pack(side="bottom", fill="x", padx=18)
-
-        heading("Conversation")
-        tk.Label(frame, text=f"{self.settings.provider}  /  {self.settings.model}     ·     Whisper English",
-                 bg=bg, fg=accent).pack(anchor="w", pady=(2, 10))
-        self.log = tk.Text(frame, state="disabled", wrap="word", height=4, width=30, bg=panel,
-                           fg=ink, bd=0, padx=14, pady=12, spacing3=5, relief="flat")
-        self.log.pack(fill="both", expand=True)
-        row = tk.Frame(frame, bg=bg)
-        row.pack(fill="x", pady=12)
-        self.entry = tk.Entry(row, bg="#1b2a40", fg=ink, insertbackground=ink, relief="flat")
-        self.entry.pack(side="left", fill="both", expand=True, padx=(0, 8))
-        self.entry.bind("<Return>", lambda _: self.submit())
-        self.send = button(row, "Send", self.submit)
-        self.send.pack(side="left")
-        heading("Settings")
-        controls = tk.Frame(frame, bg=bg)
-        controls.pack(fill="x", pady=6)
-        for i, (title, var, command) in enumerate((
-                ("Speak responses", self.speaking, None), ("Allow routine controls", self.routine, self.set_routine),
-                ("Review voice transcripts", self.review, None),
-                ("Daily briefing", self.daily_briefing, self.set_daily_briefing))):
-            tk.Checkbutton(controls, text=title, variable=var, command=command, bg=bg, fg=ink, selectcolor=panel,
-                           activebackground=bg, activeforeground=accent).grid(row=i // 2, column=i % 2, sticky="w")
-        options = tk.Frame(frame, bg=bg)
-        options.pack(fill="x")
-        tk.Label(options, text="Pause before reply", fg=muted, bg=bg).pack(side="left")
-        self.pace = ttk.Combobox(options, textvariable=self.turn_pause, values=list(TURN_PAUSES),
-                                 state="readonly", width=10)
-        self.pace.pack(side="left", padx=8)
-        self.test_mic = button(options, "Test microphone", self.test_microphone)
-        self.test_mic.pack(side="right")
-        tk.Label(frame, text="Conversation stays on until stopped. Sensitive actions require approval.",
-                 bg=bg, fg=muted, wraplength=455, justify="left").pack(anchor="w", pady=(8, 0))
-        self.session_buttons = (self.send, self.mic, self.handsfree, self.test_mic, self.conversation)
+        build(self, TURN_PAUSES)
 
     def orb_click(self):
         if not self.busy:
@@ -141,7 +90,20 @@ class DesktopApp:
             self.agent.stop.toggle_pause()
 
     def set_routine(self):
-        self.agent.controls.routine_enabled = self.routine.get()
+        self.agent.controls.routine_enabled = self.routine.get() or self.allow_everything
+
+    def set_allow_all(self):
+        """Turn every permission box off or on. Turning them off is itself confirmed once."""
+        wanted = self.allow_all.get()
+        if wanted and not messagebox.askyesno(
+                "Allow everything",
+                "Jarvis will act without asking, including deleting, sending, shutting down and running commands. "
+                "A misheard word or text on a web page could trigger one.\n\nTurn permission boxes off until "
+                "Jarvis is closed?", parent=self.overlay.window, default="no"):
+            self.allow_all.set(False)
+            wanted = False
+        self.allow_everything = wanted
+        self.set_routine()
 
     def _update_voice_settings(self, *_):
         self.speak_enabled = self.speaking.get()
@@ -225,10 +187,11 @@ class DesktopApp:
         self.lock_controls("Speaking")
 
         def work():
-            from ..voice.audio import play_recording, record_test_audio
-            from ..voice.synthesis import speak
             stop = self.agent.stop.event
             try:
+                from ..voice.audio import play_recording, record_test_audio
+                from ..voice.synthesis import speak
+
                 speak("After the prompt, say Jarvis, test microphone. Recording starts now.", stop)
                 if stop.is_set():
                     return
@@ -293,7 +256,8 @@ class DesktopApp:
 
         self.events.put(("status", "Starting mic"))
         return listen_for(voice, self.agent.stop.event, silence_blocks=self.silence_blocks,
-                          progress=lambda state: self.events.put(("status", state)))
+                          progress=lambda state: self.events.put(("status", state)),
+                          level=lambda value: self.events.put(("level", value)))
 
     def voice_stopped(self, transcript):
         self.events.put(("heard", transcript))
@@ -310,13 +274,20 @@ class DesktopApp:
         else:
             response = self.agent.run(request)
         self.events.put(("reply_final", response))
-        if speak_reply and not self.agent.stop.event.is_set():
+        extras = self.agent.extras
+        extras.voice.last_reply = response
+        if speak_reply and not self.agent.stop.event.is_set() and not extras.voice.muted:
             from ..voice.synthesis import speak, speak_interruptible
             self.events.put(("status", "Speaking"))
-            if interruptible:
-                speak_interruptible(response, self.agent.stop.event, self.voice_stopped)
-            else:
-                speak(response, self.agent.stop.event)
+            extras.echo.remember(response)  # so the microphone never mistakes Jarvis's own voice for a command
+            extras.echo.mark_speaking_start()
+            try:
+                if interruptible:
+                    speak_interruptible(response, self.agent.stop.event, self.voice_stopped)
+                else:
+                    speak(response, self.agent.stop.event)
+            finally:
+                extras.echo.mark_speaking_end()
 
     def run_spoken(self, request, speak_replies):
         """Review speech according to the session mode. Tool approvals always apply."""
@@ -326,6 +297,7 @@ class DesktopApp:
             self.agent.stop.event.set()
             return
         self.events.put(("heard", request))
+        self.agent.extras.voice.last_heard = request
         if wants_to_exit(request):
             self.agent.stop.event.set()
             self.events.put(("tray", "exit"))
@@ -337,31 +309,64 @@ class DesktopApp:
 
     def follow_up(self, voice, speak_replies, always=False, single=False):
         """Continue the conversation or filter for commands until the user ends the session."""
+        from ..voice.recognition import AudioRetry
+
         stop = self.agent.stop.event
         addressed = False
-        while not stop.is_set():
-            request = self.listen_turn(voice)
+        try:
+            while not stop.is_set():
+                try:
+                    request = self.listen_turn(voice)
+                except AudioRetry as exc:
+                    self.events.put(("text", str(exc)))
+                    if single:
+                        return
+                    continue
+                if stop.is_set():
+                    return
+                if not request:
+                    continue
+                extras = self.agent.extras
+                if extras.echo.speaking or extras.echo.is_echo(request):
+                    continue  # Jarvis heard itself
+                if extras.dictation.active and not wants_to_stop(request):
+                    say = extras.dictation.process(request)  # dictation types the words, and handles its own stop
+                    if say:
+                        self.events.put(("text", say))
+                    continue
+                if always and not extras.gate.accept(request):
+                    continue  # silence hallucinations such as "thank you"
+                if WAKE_ONLY.fullmatch(request.strip()):
+                    addressed = True
+                    self.events.put(("heard", request))
+                    continue
+                if wants_to_stop(request) or wants_to_exit(request):
+                    self.run_spoken(request, speak_replies)
+                    return
+                known = self.agent.macros.library.names() if self.agent.macros is not None else ()
+                if always and not addressed and not (
+                        is_command(request, known)
+                        or match_front_command(strip_address(request).strip(" .!?"), 0)):
+                    continue  # overheard talk is not a command
+                addressed = False
+                try:
+                    self.run_spoken(request, self.speak_enabled)
+                except InterruptedError:
+                    raise
+                except Exception as exc:
+                    if single:
+                        raise
+                    self.events.put(("text", "Error: " + str(exc)))  # one failed command does not end the session
+                if single and not extras.dictation.active:
+                    return
+        finally:
             if stop.is_set():
-                return
-            if not request:
-                continue
-            if WAKE_ONLY.fullmatch(request.strip()):
-                addressed = True
-                self.events.put(("heard", request))
-                continue
-            if wants_to_stop(request) or wants_to_exit(request):
-                self.run_spoken(request, speak_replies)
-                return
-            known = self.agent.macros.library.names() if self.agent.macros is not None else ()
-            if always and not addressed and not is_command(request, known):
-                continue  # overheard talk is not a command
-            addressed = False
-            self.run_spoken(request, self.speak_enabled)
-            if single:
-                return
+                self.agent.extras.dictation.active = False  # or the next command would be typed, not obeyed
 
     def review_voice(self, request):
         """Require review of a spoken transcript before it can trigger actions."""
+        if self.allow_everything:
+            return True
         answer = {"approved": False, "event": threading.Event()}
         self.events.put(("review", (request, answer)))
         while not answer["event"].wait(0.1):
@@ -369,33 +374,40 @@ class DesktopApp:
                 return False
         return answer["approved"] and not self.agent.stop.event.is_set()
 
+    def _warm_up(self):
+        """Load the speech and language models now, so the first order does not wait for them."""
+        with contextlib.suppress(Exception):  # a missing model is reported when it is first needed
+            self.agent.model.warm_up()
+
     def request_approval(self, name, arguments):
         import json
+        if self.allow_everything and name != "ask_larger_model":  # sending your words off this PC still asks
+            self.events.put(("text", f"Allowed automatically: {name}"))
+            return True
         answer = {"approved": False, "event": threading.Event()}
         self.events.put(("approval", (name, json.dumps(arguments, ensure_ascii=False)[:4000], answer)))
         while not answer["event"].wait(0.1):
             if self.agent.stop.event.is_set():
                 return False
-        return answer["approved"]
+        return answer["approved"] and not self.agent.stop.event.is_set()
 
     def poll(self):
+        closing = False
+        try:
+            closing = self._poll_once()
+        finally:
+            if not closing:
+                self.root.after(50, self.poll)  # one failed update must not freeze the window for good
+
+    def _poll_once(self):
+        """Deliver reminders and queued events; True once the window has been closed."""
         import time
 
-        if not self.busy and time.monotonic() - self._last_reminder_poll >= 1.0:
+        # Also during a session: hands-free can stay on all day. A reply being streamed is not interrupted.
+        if self._partial_start is None and time.monotonic() - self._last_reminder_poll >= 1.0:
             self._last_reminder_poll = time.monotonic()
-            now = datetime.now().astimezone()
-            for reminder_id, message in self.agent.store.due_reminders(now):
-                self.append(f"Reminder {reminder_id}: {message}")
-                self.overlay.window.bell()
-                threading.Thread(target=notify_reminder, args=(message,), daemon=True).start()
-                self.agent.store.mark_reminder_delivered(reminder_id, now)
-            if self.daily_briefing.get() and self.agent.store.claim_daily_briefing(now):
-                from ..agent.personal import handle_personal
-
-                briefing = handle_personal("morning briefing", self.agent.store, now)
-                self.append("Jarvis briefing: " + briefing)
-                threading.Thread(target=notify_reminder,
-                                 args=(briefing, "Jarvis morning briefing"), daemon=True).start()
+            with contextlib.suppress(sqlite3.Error):  # a locked database is tried again a second later
+                self._deliver_reminders(datetime.now().astimezone())
         try:
             while True:
                 kind, value = self.events.get_nowait()
@@ -415,6 +427,8 @@ class DesktopApp:
                 elif kind == "reply_final":
                     start, self._partial_start = self._partial_start, None
                     self._write(("" if start else "Jarvis: ") + value + "\n", start)
+                elif kind == "level":
+                    self.show_level(value)
                 elif kind == "status":
                     self.status.set(value)
                 elif kind == "review":
@@ -439,19 +453,33 @@ class DesktopApp:
                         self.stop()
                     elif value == "exit":
                         self.close()
-                        return
+                        return True
                 elif kind == "approval":
                     name, arguments, answer = value
                     if not self.agent.stop.event.is_set():
                         answer["approved"] = messagebox.askyesno(
-                            "Approve action", f"{name}\n\n{arguments}", parent=self.overlay.window)
+                            "Approve action", f"{name}\n\n{arguments}", parent=self.overlay.window, default="no")
                     answer["event"].set()
         except queue.Empty:
             pass
         if self.busy and self.agent.stop.event.is_set():
             self.status.set("Stopping")
         self.overlay.update()
-        self.root.after(50, self.poll)
+        return False
+
+    def _deliver_reminders(self, now):
+        for reminder_id, message in self.agent.store.due_reminders(now):
+            self.append(f"Reminder {reminder_id}: {message}")
+            self.overlay.window.bell()
+            threading.Thread(target=notify_reminder, args=(message,), daemon=True).start()
+            self.agent.store.mark_reminder_delivered(reminder_id, now)
+        if self.daily_briefing.get() and self.agent.store.claim_daily_briefing(now):
+            from ..agent.personal import handle_personal
+
+            briefing = handle_personal("morning briefing", self.agent.store, now)
+            self.append("Jarvis briefing: " + briefing)
+            threading.Thread(target=notify_reminder,
+                             args=(briefing, "Jarvis morning briefing"), daemon=True).start()
 
     def stop(self):
         if not self.busy:
@@ -460,9 +488,13 @@ class DesktopApp:
         self.status.set("Stopping")
 
     def close(self):
-        self.agent.stop.stop()
-        self.tray.stop()
-        self.root.destroy()
+        self.agent.stop.stop()  # running work stops first, then its helpers are shut down
+        try:
+            with contextlib.suppress(Exception):  # a failing helper must not leave the window impossible to close
+                self.agent.extras.shutdown()
+            self.tray.stop()
+        finally:
+            self.root.destroy()
 
 
 def main():

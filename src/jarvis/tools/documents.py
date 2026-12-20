@@ -44,7 +44,7 @@ class Documents:
         self.controls.act_named(dialog["handle"], "Save", "invoke")
         wait_until(target.exists, WRITE_TIMEOUT, "The application did not write the file")
         wait_until(lambda: self._settled(target), WRITE_TIMEOUT, "The application left the file empty or unfinished")
-        return {"saved": self._relative(target), "verified": True}
+        return {"saved": self._relative(target), "verified": True, "say": f"Saved {target.name}."}
 
     @staticmethod
     def _typed_name(dialog: int) -> str:

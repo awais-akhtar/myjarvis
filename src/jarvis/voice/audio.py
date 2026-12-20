@@ -3,6 +3,8 @@ import wave
 from array import array
 from pathlib import Path
 
+from ..config import FROZEN, _data_dir
+
 
 def record_test_audio(stop_event, seconds=8, progress=None):
     """Capture a local microphone test and return its WAV path."""
@@ -16,7 +18,8 @@ def record_test_audio(stop_event, seconds=8, progress=None):
             frames.append(bytes(data))
             if progress and len(frames) % 10 == 0:
                 progress(seconds - len(frames) // 10)
-    path = Path.cwd() / "recordings" / "microphone-test.wav"
+    base = _data_dir() if FROZEN else Path.cwd()  # an installed app may start in a folder it cannot write
+    path = base / "recordings" / "microphone-test.wav"
     path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(path), "wb") as wav:
         wav.setnchannels(1)

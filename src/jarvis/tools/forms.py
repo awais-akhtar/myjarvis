@@ -90,6 +90,11 @@ class DetailsBook:
             raise ValueError("That looks like a payment or secret detail, which I never save")
         if key == "email" and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
             raise ValueError("That does not look like an email address")
+        if self.path.exists():
+            try:
+                json.loads(self.path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):  # saving now would overwrite every other saved detail
+                raise ValueError(f"I cannot read {self.path}, so I left it untouched") from None
         data = self._read()
         data[key] = value
         self._write(data)
@@ -333,11 +338,17 @@ class DownloadSorter:
             raise ValueError("There is no sort to undo")
         run = runs.pop()
         restored = skipped = 0
+        stuck = []
         for move in run["moves"]:
             source, back = Path(move["to"]), Path(move["from"])
             if (source.is_file() and not back.exists() and source.parent.parent == self.folder
                     and back.parent == self.folder):
-                source.rename(back)
+                try:
+                    source.rename(back)
+                except OSError:  # open in another program: keep it for another try
+                    stuck.append(move)
+                    skipped += 1
+                    continue
                 restored += 1
             else:
                 skipped += 1
@@ -345,6 +356,8 @@ class DownloadSorter:
             path = self.folder / folder
             if path.is_dir() and not any(path.iterdir()):
                 path.rmdir()
+        if stuck:
+            runs.append({"moves": stuck, "created": run.get("created", [])})
         (self.folder / MANIFEST).write_text(json.dumps(runs, indent=2), encoding="utf-8")
         said = f"Put back {restored} files."
         if skipped:

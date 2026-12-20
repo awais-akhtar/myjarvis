@@ -2,10 +2,12 @@
 
 # Name -> the keys pressed together. Only navigation, editing and common application shortcuts belong here.
 KEY_SEQUENCES = {
+    "alt+p": ("alt", "p"),
+    **{f"ctrl+shift+{letter}": ("ctrl", "shift", letter) for letter in "pef"},
     "enter": ("enter",), "tab": ("tab",), "escape": ("esc",), "backspace": ("backspace",), "delete": ("delete",),
     "up": ("up",), "down": ("down",), "left": ("left",), "right": ("right",),
     "home": ("home",), "end": ("end",), "pageup": ("pageup",), "pagedown": ("pagedown",), "f5": ("f5",),
-    "alt+left": ("alt", "left"), "alt+right": ("alt", "right"), "alt+tab": ("alt", "tab"),
+    "alt+left": ("alt", "left"), "alt+up": ("alt", "up"), "alt+right": ("alt", "right"), "alt+tab": ("alt", "tab"),
     "win+left": ("win", "left"), "win+right": ("win", "right"), "win+up": ("win", "up"), "win+down": ("win", "down"),
     "win+d": ("win", "d"), "win+e": ("win", "e"), "win+r": ("win", "r"), "win+i": ("win", "i"),
     "win+s": ("win", "s"), "win+a": ("win", "a"), "win+n": ("win", "n"), "win+v": ("win", "v"),
@@ -28,4 +30,16 @@ KEY_SEQUENCES = {
     "win+shift+left": ("win", "shift", "left"), "win+shift+right": ("win", "shift", "right"),
     "ctrl+enter": ("ctrl", "enter"), "ctrl+plus": ("ctrl", "="), "ctrl+minus": ("ctrl", "-"),
     **{f"ctrl+{letter}": ("ctrl", letter) for letter in "abcdefghijklmnoprstuvwxyz"},
+}
+
+APP_SHORTCUTS = {
+    "open command palette in vs code": ("code.exe", "ctrl+shift+p"),
+    "search project in vs code": ("code.exe", "ctrl+shift+f"),
+    "show explorer in vs code": ("code.exe", "ctrl+shift+e"),
+    "quick open in vs code": ("code.exe", "ctrl+p"),
+    "go to line in vs code": ("code.exe", "ctrl+g"),
+    "toggle preview pane in file explorer": ("explorer.exe", "alt+p"),
+    "search in file explorer": ("explorer.exe", "ctrl+f"),
+    "go to line in notepad": ("notepad.exe", "ctrl+g"),
+    "find in notepad": ("notepad.exe", "ctrl+f"),
 }

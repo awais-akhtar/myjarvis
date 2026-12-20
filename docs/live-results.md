@@ -113,7 +113,7 @@ Other recorded trials produced a styled Word report, a charted spreadsheet and a
 
 ## Reproduction
 
-Run the following commands from the repository root after [installation](../README.md#installation-and-first-run). Ruff is a development dependency and must be available in the environment.
+Run the following commands from the repository root after [installation](../README.md#installation). Ruff is a development dependency and must be available in the environment.
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests/unit -v
@@ -138,3 +138,65 @@ The following checks activate the microphone. Run them separately with a consent
 ```
 
 For a new result, retain the revision, host configuration, model identifier, exact input, approval mode, expected final state and independent observation. Report timeouts, user interventions and failed attempts alongside passes. The [research plan](roadmap.md) specifies further evaluation priorities.
+
+## Twelve added features (19 December 2026)
+
+The features were added as new modules and connected through `tools/extras.py` and `agent/extra_commands.py`.
+At that time, 596 unit tests and lint passed.
+
+Tried on this PC, with approvals denied unless noted, and a throwaway data folder:
+- Self-check: 8 of 8 probes passed (microphone, voice engine, model, screen reader, pointer, Office, tools, data folder).
+- Document index: indexed 27 files in 0.3 s; search cited `notes.txt, paragraph block 1`.
+- Planner: task with a due day, event with an overlap check, agenda and next meeting all answered by rules.
+- Activity log, permissions, tips status, plug-in list, home status and box finder answered; with nothing configured
+  the plug-in and Home Assistant replies explain how to set them up.
+- Isolated Edge: opened example.com, read the page and listed its links; Edge was closed afterwards (no msedge left).
+- Screen memory: sampled a real window, skipped an unchanged one, and deleted everything on request.
+- Mail draft, test-browser open and dark mode each asked first and were declined by the test.
+
+Not tried live: the voice loop with the echo guard on a real microphone, dictation typing, clipboard history on the
+real clipboard, Home Assistant, a real plug-in server, the permission policy against a real denied app, proactive
+tips firing, and the box finder on a window with no controls.
+
+Clashes found and fixed while wiring: "quieter" and "set brightness" were taken by the new voice and smart-home
+matchers; the smart-home and plug-in matchers now run after the core device commands and refuse device names that
+use words the core commands own.
+
+## Review and skill packs (19 December 2026)
+
+Three agents reviewed the agent core, the tools and the app and voice layers and fixed the faults they found; five
+agents added 40 skills. At that time, 708 unit tests and lint passed.
+
+Run on this PC through the real agent, with approvals denied: calculator, unit and date questions, world clock, coin,
+battery, drives, busy programs, network, ping, uptime, temp-file preview (nothing deleted), large and recent files,
+folder sizes, stopwatch, shopping list, expense, pointer colour, picture info, window screenshot and Desktop
+organise preview (nothing moved). Password, program closing and new tab asked first and were declined.
+
+Not run live: zip and unzip, backup, the actual organise and temp deletion, closing a program, wallpaper, magnifier
+and keyboard, image resize and PDF, pomodoro timers, and anything by real speech.
+
+## Step-by-step orders (19 December 2026)
+
+The author replayed a spoken-style script as text against a new Notepad file and a local practice film page in a separate Chrome profile. Speech recognition, a real streaming service and documents with existing content were not tested.
+
+Writing lines, blank lines, a tab, a composed paragraph and saving produced the expected file. Choosing a profile, a tab, a genre and a title, playing, going back, choosing another title and switching between the two windows behaved as intended in the second run. The paragraph took about 35 seconds on the local model; most other orders took one to three seconds.
+
+On a set of twelve follow-up orders, the local model (phi4-mini) chose correctly in ten. In the live run it once pressed an unrelated key for a vague request; keys are now restricted to a fixed list. The repair for "the second one" after a single click was not replayed live.
+
+A later replay gave several orders in one sentence; each was carried out in order, in Notepad and on the practice page. On the twelve follow-up orders the other installed models scored lower (granite4:7b 7, qwen2.5-coder:7b 1) than phi4-mini (10), so the model was not changed. Numbered labels for several matches were covered by tests only. On a detail page with no list, "the second one" selected a menu button.
+
+The application loads this model through Ollama, whereas the earlier checks ran it directly. Through Ollama the model answers in plain text, which the first version ignored (1 of 12). After that was corrected it scored 8 of 12, and a further replay with the application's own settings behaved as above, including "show me funny ones" selecting Comedy. These Ollama figures supersede the 10 of 12 for everyday use.
+
+## Review and final replay (20 December 2026)
+
+Three independent reviews of routing, on-screen actions and startup were followed by 816 passing unit tests. A live replay found that typing at 8 ms per character garbled text in Windows 11 Notepad; at 20 ms the paragraph was exact. Chained orders with counts and waits ran as intended. Of 27 orders spoken by a synthetic voice, 25 were transcribed into the intended action before two wordings were added; the author's own voice was not tested.
+
+Known limitations: after one title is opened, "the second one" may select a menu button and not the neighbouring title; loose requests such as "I want something scary" can receive an unhelpful chat reply; "delete that" cannot detect that the cursor has since moved.
+
+## Installer 0.2.0
+
+The build in `dist/v0.2.0` consists of `Jarvis-Setup-0.2.0-x64.exe`, `Jarvis-App.zip` and `Jarvis-Vision.zip`. Its self-check, which verifies both archives, extracts them to a temporary folder and runs the bundled application's check with models, passed. A real installation, the first launch from the Start menu and a download from a release have not been tried; the 0.2.0 files are not published.
+
+A later replay showed that 20 ms per character still garbled a few letters while the model was generating. The pace was returned to 40 ms, which trades speed for exact text; a paragraph therefore takes roughly 20 to 35 seconds.
+
+In two further runs at 40 ms the paragraphs were exact, but one short line lost a single letter. Typing into Windows 11 Notepad should therefore be checked, not assumed.

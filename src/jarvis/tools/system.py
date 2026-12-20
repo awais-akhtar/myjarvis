@@ -133,14 +133,14 @@ class Workspace:
     def write_file(self, path: str, text: str):
         target = self.resolve(path)
         target.write_text(text, encoding="utf-8")
-        return {"written": str(target.relative_to(self.root))}
+        return {"written": str(target.relative_to(self.root)), "say": f"Saved {target.name}."}
 
     def file_task(self, action: str, path: str, target: str = ""):
         """Create, copy, move or open one workspace item. Nothing is overwritten or deleted."""
         source = self.resolve(path)
         if action == "folder":
             source.mkdir(parents=True, exist_ok=True)
-            return {"folder": self._relative(source), "verified": source.is_dir()}
+            return {"folder": self._relative(source), "verified": source.is_dir(), "say": f"Created {source.name}."}
         if action == "append":
             source.parent.mkdir(parents=True, exist_ok=True)
             with source.open("a", encoding="utf-8") as stream:
@@ -152,14 +152,15 @@ class Workspace:
             source.parent.mkdir(parents=True, exist_ok=True)
             with source.open("x", encoding="utf-8") as stream:
                 stream.write(target)
-            return {"created": self._relative(source), "verified": source.read_text(encoding="utf-8") == target}
+            return {"created": self._relative(source), "verified": source.read_text(encoding="utf-8") == target,
+                    "say": f"Created {source.name}."}
         if not source.is_file():
             raise ValueError(f"No file named {path!r} in the workspace")
         if action == "open":
             if source.suffix.lower() not in OPENABLE:
                 raise ValueError(f"Jarvis does not open {source.suffix or 'extensionless'} files")
             os.startfile(source)
-            return {"opened": self._relative(source)}
+            return {"opened": self._relative(source), "say": f"Opened {source.name}."}
         if action not in {"copy", "move"}:
             raise ValueError("File actions are folder, create, append, copy, move and open")
         destination = self.resolve(target)
@@ -170,7 +171,8 @@ class Workspace:
         destination.parent.mkdir(parents=True, exist_ok=True)
         (shutil.copy2 if action == "copy" else shutil.move)(source, destination)
         return {action: self._relative(destination),
-                "verified": destination.is_file() and source.exists() == (action == "copy")}
+                "verified": destination.is_file() and source.exists() == (action == "copy"),
+                "say": f"{'Copied' if action == 'copy' else 'Moved'} {source.name} to {self._relative(destination)}."}
 
     def save_screenshot(self):
         """Save every screen to a new PNG in the workspace's screenshots folder."""
@@ -215,10 +217,15 @@ def system_report():
     return {"say": " | ".join(" / ".join(line.splitlines()) for line in lines), "verified": True}
 
 
+# Without this, text in other alphabets comes back from PowerShell as question marks.
+READ_CLIPBOARD = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); Get-Clipboard -Raw"
+
+
 def _powershell(script: str, text: str = "") -> str:
     """Run a fixed script; any user text reaches it only through an environment variable, never inside the script."""
     done = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-                          capture_output=True, text=True, timeout=INFO_TIMEOUT_SECONDS, check=False,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=INFO_TIMEOUT_SECONDS, check=False,
                           env={**os.environ, "JARVIS_TEXT": text},
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if done.returncode:
@@ -229,14 +236,14 @@ def _powershell(script: str, text: str = "") -> str:
 def clipboard(action: str, text: str = ""):
     """Read, replace or clear the text on the clipboard."""
     if action == "read":
-        content = _powershell("Get-Clipboard -Raw")
+        content = _powershell(READ_CLIPBOARD)
         return {"text": content[:2000], "say": content[:500] or "The clipboard has no text.", "verified": True}
     if action == "set":
         _powershell("Set-Clipboard -Value $env:JARVIS_TEXT", text[:5000])
-        return {"say": "Copied to the clipboard.", "verified": _powershell("Get-Clipboard -Raw") == text.strip()[:5000]}
+        return {"say": "Copied to the clipboard.", "verified": _powershell(READ_CLIPBOARD) == text.strip()[:5000]}
     if action == "clear":
         _powershell("Set-Clipboard -Value $null")
-        return {"say": "Clipboard cleared.", "verified": not _powershell("Get-Clipboard -Raw")}
+        return {"say": "Clipboard cleared.", "verified": not _powershell(READ_CLIPBOARD)}
     raise ValueError("Clipboard actions are read, set and clear")
 
 
@@ -282,8 +289,8 @@ def lock_screen():
 def volume(level: int):
     if not 0 <= level <= 100:
         raise ValueError("Volume must be between 0 and 100")
-    from pycaw.pycaw import AudioUtilities
-    endpoint = AudioUtilities.GetSpeakers().EndpointVolume
+    from .machine import _endpoint
+    endpoint = _endpoint()
     endpoint.SetMasterVolumeLevelScalar(level / 100, None)
     observed = round(endpoint.GetMasterVolumeLevelScalar() * 100)
     return {"volume": observed, "say": f"Volume is {observed} percent.", "verified": abs(observed - level) <= 1}
@@ -294,5 +301,5 @@ def media_key(key: str):
     if key not in MEDIA_KEYS:
         raise ValueError("Unsupported media key")
     pyautogui.press(key, presses=MEDIA_KEYS[key])
-    return {"pressed": key}
+    return {"pressed": key, "say": "Done."}
 

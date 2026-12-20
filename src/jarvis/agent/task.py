@@ -5,7 +5,7 @@ from collections import deque
 from .dialogs import dismiss_nag_screens, open_blank_file
 from .intents import requested_verbs
 from .observation import observe, requires_manual_handoff
-from .outcomes import HANDOFF_PREFIX, is_failure
+from .outcomes import HANDOFF_PREFIX, is_failure, was_refused
 from .planner import initial_plan, request_plan
 
 RETRIES_PER_STEP = 1
@@ -45,7 +45,7 @@ class TaskRunner:
                 notes += [f"A screen is blocking the window: {screen.name!r}. Answer or close it first."
                           for screen in after.blocking]
             before = after or before
-            if HANDOFF_PREFIX in outcome:
+            if HANDOFF_PREFIX in outcome or (is_failure(outcome) and was_refused(outcome)):
                 return self._summary(completed, outcome)  # only the user can continue, so retrying is pointless
             if not is_failure(outcome):
                 completed.append(f"{step.goal} -> {outcome[:200]}")

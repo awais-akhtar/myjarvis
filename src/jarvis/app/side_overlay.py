@@ -30,6 +30,8 @@ class SideOverlay:
         self.menu.add_command(label="Stop task / listening", command=app.stop)
         self.menu.add_checkbutton(label="Allow routine controls", variable=app.routine,
                                   command=app.set_routine)
+        self.menu.add_checkbutton(label="Allow everything, never ask", variable=app.allow_all,
+                                  command=app.set_allow_all)
         self.menu.add_separator()
         self.menu.add_command(label="Test microphone", command=app.test_microphone)
         self.menu.add_command(label="Review memories", command=app.show_memories)

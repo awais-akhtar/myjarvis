@@ -2,6 +2,7 @@
 
 Nothing is overwritten and nothing is deleted for good: "delete" sends to the Recycle Bin, where it can be restored.
 """
+import ctypes
 import os
 import time
 from pathlib import Path
@@ -40,9 +41,17 @@ def rename_selected(new_name: str):
     return {"say": f"Renamed {path.name} to {target.name}.", "verified": target.exists() and not path.exists()}
 
 
+def _has_recycle_bin(path: Path) -> bool:
+    """Only fixed drives have one; on USB sticks and network shares Windows would delete for good."""
+    return ctypes.windll.kernel32.GetDriveTypeW(path.anchor) == 3
+
+
 def recycle_selected():
     """Send the selected item to the Recycle Bin, from where it can be restored."""
     path = _selected()
+    if not _has_recycle_bin(path):
+        raise ValueError(f"{path.name} is on a drive with no Recycle Bin, so deleting it would be permanent; "
+                         "I left it alone")
     _powershell("Add-Type -AssemblyName Microsoft.VisualBasic;"
                 "$p=$env:JARVIS_TEXT;"
                 "if (Test-Path -LiteralPath $p -PathType Container) {"
@@ -77,7 +86,7 @@ def open_latest_download():
     if path.suffix.lower() in OPENABLE:
         os.startfile(path)
         return {"say": f"Opened {path.name}.", "verified": True}
-    _powershell("Start-Process explorer.exe -ArgumentList ('/select,' + $env:JARVIS_TEXT)", str(path))
+    _powershell("Start-Process explorer.exe -ArgumentList ('/select,\"' + $env:JARVIS_TEXT + '\"')", str(path))
     return {"say": f"{path.name} is a program or other file type, so I showed it instead of running it.",
             "verified": True}
 

@@ -30,6 +30,8 @@ try {
     throw "The requested local speech voice '$requested' is unavailable."
   }
   if ($selected) { $synth.SelectVoice([string]$selected) }
+  $synth.Rate = [int]$request.rate
+  $synth.Volume = [int]$request.volume
   $synth.SetOutputToWaveFile($env:JARVIS_TTS_OUTPUT)
   $synth.Speak([string]$request.text)
 } finally { $synth.Dispose() }
@@ -57,6 +59,8 @@ try {
     if (-not $selected) { throw "The requested local speech voice '$requested' is unavailable." }
     $voice.Voice = $selected
   }
+  $voice.Rate = [int]$request.rate
+  $voice.Volume = [int]$request.volume
   $stream.Open($env:JARVIS_TTS_OUTPUT, 3, $false)
   try {
     $voice.AudioOutputStream = $stream
@@ -67,6 +71,23 @@ try {
   [void][Runtime.InteropServices.Marshal]::ReleaseComObject($voice)
 }
 """
+
+
+_state = None  # the VoiceState holding the spoken "faster" and "quieter" settings
+
+
+def use(state) -> None:
+    """Make later speech follow ``state``'s rate (words per minute) and volume (0.1 to 1.0)."""
+    global _state
+    _state = state
+
+
+def _delivery() -> dict:
+    """The speech engines take a rate of -10 to 10 (0 is about 175 words a minute) and a volume of 0 to 100."""
+    if _state is None:
+        return {"rate": 0, "volume": 100}
+    return {"rate": max(-10, min(10, round((_state.rate - 175) / 25))),
+            "volume": max(0, min(100, round(_state.volume * 100)))}
 
 
 def _powershell() -> str:
@@ -105,7 +126,7 @@ def synthesize(text: str, voice: str = "default") -> tuple[bytes, float]:
         raise ValueError("Text is required for speech synthesis.")
     if len(cleaned) > MAX_SYNTHESIS_CHARS:
         raise ValueError(f"Speech text exceeds the {MAX_SYNTHESIS_CHARS}-character limit.")
-    request = json.dumps({"text": cleaned, "voice": voice}, ensure_ascii=True)
+    request = json.dumps({"text": cleaned, "voice": voice, **_delivery()}, ensure_ascii=True)
     with tempfile.TemporaryDirectory(prefix="jarvis-tts-") as directory:
         output = Path(directory) / "speech.wav"
         environment = {**os.environ, "JARVIS_TTS_OUTPUT": str(output)}

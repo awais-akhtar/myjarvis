@@ -36,6 +36,8 @@ $radio.State
 
 
 def _endpoint():
+    from .screenmap import _join_com
+    _join_com()  # tools, timers and undo call this from fresh threads, where COM is not yet set up
     from pycaw.pycaw import AudioUtilities
     return AudioUtilities.GetSpeakers().EndpointVolume
 

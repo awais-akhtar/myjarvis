@@ -2,7 +2,7 @@
 
 Plain text, Word, PowerPoint and Excel files are opened as the zip archives of XML that they are. Nothing is
 executed: macros, links, embedded objects and external references are never followed, and the text is data.
-PDF is not supported here because no PDF library is installed.
+PDF text extraction uses the document text layer.
 """
 import contextlib
 import csv
@@ -78,9 +78,7 @@ class FileReader:
     @staticmethod
     def _checked(path: Path) -> Path:
         suffix = path.suffix.lower()
-        if suffix == ".pdf":
-            raise ValueError("I cannot read PDF files yet because no PDF reader is installed")
-        if suffix not in PLAIN | ZIPPED:
+        if suffix not in PLAIN | ZIPPED | {".pdf"}:
             raise ValueError(f"I read {', '.join(sorted(PLAIN | ZIPPED))} files, not {suffix or 'this kind'}")
         if path.stat().st_size > MAX_FILE_BYTES:
             raise ValueError("That file is too large to read here")
@@ -94,6 +92,9 @@ class FileReader:
         suffix = path.suffix.lower()
         if suffix in PLAIN:
             return [path.read_bytes().decode("utf-8", "replace")]
+        if suffix == ".pdf":
+            from .pdf import load_pdf
+            return [page.extract_text() or "" for page in load_pdf(path).pages]
         with zipfile.ZipFile(path) as archive:
             if suffix == ".docx":
                 body = _xml(archive, "word/document.xml")
@@ -196,6 +197,8 @@ class FileReader:
 
     @staticmethod
     def _csv_cell(path: Path, reference: str):
+        if not CELL.fullmatch(reference):
+            raise ValueError("Say a cell such as B7")
         letters, number = re.fullmatch(r"([A-Z]+)(\d+)", reference).groups()
         column = sum((ord(c) - 64) * 26 ** i for i, c in enumerate(reversed(letters))) - 1
         rows = list(csv.reader(io.StringIO(path.read_bytes().decode("utf-8", "replace"))))

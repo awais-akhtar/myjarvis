@@ -6,6 +6,7 @@ games, some custom-drawn programs) return little, and the caller then falls back
 """
 import contextlib
 import re
+import threading
 from typing import NamedTuple
 
 MAX_ELEMENTS = 1500
@@ -16,7 +17,7 @@ TYPES = {50000: "Button", 50002: "CheckBox", 50003: "ComboBox", 50004: "Edit", 5
 CLICKABLE = {"Button", "CheckBox", "ComboBox", "Edit", "Hyperlink", "ListItem", "MenuItem", "RadioButton", "TabItem",
              "TreeItem", "SplitButton"}
 DUPLICATE_PIXELS = 12  # a list item and the text inside it are one thing to point at
-_ui = {}
+_ui = threading.local()  # a COM object belongs to the thread that made it
 
 
 class Element(NamedTuple):
@@ -37,19 +38,18 @@ def _join_com():
 
 
 def _automation():
-    if "ui" not in _ui:
+    if not hasattr(_ui, "parts"):
         import comtypes.client as client
         _join_com()
         client.GetModule("UIAutomationCore.dll")
         from comtypes.gen import UIAutomationClient as U
-        _ui["U"] = U
-        _ui["ui"] = client.CreateObject("{ff48dba4-60ef-4201-aa87-54103eef594e}", interface=U.IUIAutomation)
-        request = _ui["ui"].CreateCacheRequest()
+        ui = client.CreateObject("{ff48dba4-60ef-4201-aa87-54103eef594e}", interface=U.IUIAutomation)
+        request = ui.CreateCacheRequest()
         for prop in (U.UIA_NamePropertyId, U.UIA_BoundingRectanglePropertyId, U.UIA_ControlTypePropertyId,
                      U.UIA_IsOffscreenPropertyId, U.UIA_IsEnabledPropertyId):
             request.AddProperty(prop)
-        _ui["request"] = request
-    return _ui["ui"], _ui["U"], _ui["request"]
+        _ui.parts = (ui, U, request)
+    return _ui.parts
 
 
 def box(handle: int) -> tuple[int, int, int, int]:

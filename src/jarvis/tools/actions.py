@@ -116,10 +116,12 @@ class HostActions:
                 if origin.suffix.lower() not in TEXT_EXTENSIONS:
                     raise ValueError("Only .txt or .md files can be converted to PDF")
                 text = origin.read_text(encoding="utf-8-sig")
-            BrowserRuntime.text_to_pdf(text, target)
+            from .pdf import compose
+            compose(text, target)
         with target.open("rb") as stream:
             valid = stream.read(5) == b"%PDF-"
-        return {"saved": str(target.relative_to(self.workspace.resolve())), "verified": valid}
+        return {"saved": str(target.relative_to(self.workspace.resolve())), "verified": valid,
+                "say": f"Made {target.name}."}
 
     def save_page_text(self, url, path):
         """Save the visible text of a web page to a new workspace text file, then read the file back.
@@ -138,7 +140,8 @@ class HostActions:
         target.write_text(redact_text(text), encoding="utf-8")
         saved = target.read_text(encoding="utf-8")
         return {"saved": str(target.relative_to(self.workspace.resolve())), "characters": len(saved),
-                "title": result["browser"]["title"], "verified": bool(saved.strip())}
+                "title": result["browser"]["title"], "verified": bool(saved.strip()),
+                "say": f"Saved the page text to {target.name}."}
 
     def run_command(self, argv):
         command = _json_list(argv, "argv must be a nonempty JSON array of strings", str)

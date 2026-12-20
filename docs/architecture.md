@@ -39,6 +39,8 @@ A spoken stop during a reply follows a separate path. [Speech synthesis](../src/
 
 | Request class | Mechanism | Evidence available |
 | --- | --- | --- |
+| Several orders, a count or a wait | [Chain splitting](../src/jarvis/agent/chains.py) divides a sentence only where each piece is an order; dictated words stay whole. Steps run in order and stop at the first failed or unclear one | Per-step results and the number of the step that stopped |
+| Follow-up no rule covers | [The interpreter](../src/jarvis/agent/interpreter.py) gives the model the window title, clickable items and recent orders, and accepts one action from a closed list, which passes through the usual approvals | The chosen action and its result. The choice itself may be wrong |
 | Recognized navigation sequence | [Clause splitting](../src/jarvis/agent/intents.py) preserves quoted text. A sequence of eligible operations runs in order and halts on a reported failure | Individual tool results and the last targeted window |
 | Direct task | Rules resolve commands, timers, personal requests, macros and named actions | Validated arguments and the operation’s return value |
 | Unfamiliar phrasing | The [command router](../src/jarvis/agent/router.py) offers eligible command templates to a model and checks the returned slots | Selected template, grounded arguments and any rejected proposal |
@@ -72,7 +74,8 @@ For Explorer navigation, the [Explorer adapter](../src/jarvis/tools/explorer.py)
 
 The agent checks cancellation, validates tool arguments, evaluates the approval rule, invokes the operation and records the outcome. The tool schema constrains argument types and required fields. Individual implementations enforce additional conditions on paths, windows and values.
 
-- **Routine controls.** The desktop setting is initially off. Enabling it permits selected navigation, observation and read-only operations. General process execution and sensitive actions retain separate checks.
+- **Routine controls.** The desktop setting is initially off. Enabling it permits selected navigation, observation and read-only operations, and the typing and clicking of the writing and steering tools. General process execution and sensitive actions retain separate checks.
+- **Allow everything.** A separate, unsaved setting answers every approval and transcript review automatically after one confirmation, except the request to use the escalation model. The [permission policy](../src/jarvis/agent/permissions.py) still denies what it denies, but its ask-everything tier no longer produces a prompt.
 - **PowerShell.** The command router screens proposed scripts for relevance and structural errors. The [host action policy](../src/jarvis/tools/actions.py) compares the complete argument vector with an explicit list of routine queries. Extra flags or appended commands invalidate that match. A successful process exit establishes process completion. It cannot establish that the model chose the right operation.
 - **Desktop access.** A locked or protected desktop requires user intervention. When a dialog blocks an application, a permitted dismissal can restore access. Sign-in, verification and consent may require the user to continue directly.
 - **Cancellation.** The [stop controller](../src/jarvis/agent/stop.py) shares pause and stop state across operations. Pause takes effect at checkpoints. Running browser and Windows calls can return after a stop request. Cancellation cannot reverse completed side effects.

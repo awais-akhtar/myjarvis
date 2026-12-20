@@ -88,8 +88,8 @@ class PhraseTests(unittest.TestCase):
                 ("open the Trip folder", "open_item", {"name": "Trip"}),
                 ("new folder", "new_folder", {}),
                 ("create a new folder called Trip", "new_folder", {"name": "Trip"}),
-                ("scroll down", "scroll", {"direction": "down", "notches": 4}),
-                ("scroll left a little", "scroll", {"direction": "left", "notches": 1}),
+                ("scroll down", "steer_scroll", {"direction": "down", "amount": "normal"}),
+                ("scroll left a little", "steer_scroll", {"direction": "left", "amount": "small"}),
                 ("open my Chrome browser", "open_app", {"app": "Chrome"})):
             with self.subTest(said=said):
                 text = strip_address(said)
@@ -148,6 +148,9 @@ class FollowUpTests(unittest.TestCase):
         app.review_transcripts = True
         app.speak_enabled = False
         app.agent.stop.event.is_set.return_value = False
+        extras = app.agent.extras
+        extras.echo.speaking, extras.echo.is_echo.return_value = False, False
+        extras.dictation.active, extras.gate.accept.return_value = False, True
         app.run_spoken = lambda request, speak: cls.run_spoken(app, request, speak)
         app.listen_turn = lambda voice: cls.listen_turn(app, voice)
         app.voice_stopped = lambda transcript: cls.voice_stopped(app, transcript)

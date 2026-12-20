@@ -3,6 +3,7 @@
 Nothing is written to disk or scheduled with Windows, so a timer ends with the program. A reminder that must
 survive a restart belongs in the reminder store instead.
 """
+import contextlib
 import threading
 from datetime import datetime, timedelta
 
@@ -19,11 +20,11 @@ class TimerBoard:
         self._lock = threading.Lock()
         self._last = 0
 
-    def set_timer(self, seconds: int, label: str = ""):
-        """Announce ``label`` after ``seconds``."""
+    def set_timer(self, seconds: int, label: str = "", then=None):
+        """Announce ``label`` after ``seconds``; ``then`` (not a tool argument) also runs when it rings."""
         if not 1 <= seconds <= MAX_SECONDS:
             raise ValueError("Timers run from one second to 24 hours")
-        return self._start(self._clock() + timedelta(seconds=seconds), seconds, label.strip() or "Timer")
+        return self._start(self._clock() + timedelta(seconds=seconds), seconds, label.strip() or "Timer", then)
 
     def set_alarm(self, time: str, label: str = ""):
         """Announce ``label`` at the next occurrence of a 24-hour ``HH:MM``."""
@@ -37,13 +38,17 @@ class TimerBoard:
             due += timedelta(days=1)
         return self._start(due, (due - now).total_seconds(), label.strip() or "Alarm")
 
-    def _start(self, due: datetime, seconds: float, label: str):
+    def running(self, number: int) -> bool:
+        with self._lock:
+            return number in self._running
+
+    def _start(self, due: datetime, seconds: float, label: str, then=None):
         with self._lock:
             if len(self._running) >= MAX_RUNNING:
                 raise ValueError(f"There are already {MAX_RUNNING} timers; cancel one first")
             self._last += 1
             number = self._last
-            thread = self._factory(seconds, self._ring, args=(number,))
+            thread = self._factory(seconds, self._ring, args=(number, then))
             thread.daemon = True
             self._running[number] = (thread, label, due)
             thread.start()
@@ -51,10 +56,13 @@ class TimerBoard:
         return {"number": number, "verified": True,
                 "say": f"{label}: set for {due:%H:%M:%S}{day}. It rings while Jarvis is running."}
 
-    def _ring(self, number: int):
+    def _ring(self, number: int, then=None):
         with self._lock:
             entry = self._running.pop(number, None)
         if entry:
+            if then:
+                with contextlib.suppress(Exception):  # the announcement must still be made
+                    then()
             self._notify(entry[1], "Jarvis timer")
 
     def list_timers(self):

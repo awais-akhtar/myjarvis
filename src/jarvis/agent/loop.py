@@ -7,7 +7,9 @@ import time
 from dataclasses import dataclass, field
 
 from ..models.types import Call
+from ..tools.desktop import active_window
 from ..tools.explorer import SelectionNeeded
+from .chains import AGAIN, repeat_orders, split_orders, wait_seconds
 from .commands import (
     app_target,
     match_command,
@@ -18,6 +20,7 @@ from .commands import (
     window_title_request,
 )
 from .compose import compose_request, run_compose
+from .context_budget import capped, fit
 from .desktop_plan import (
     WINDOW_TITLE,
     active_search_text,
@@ -42,10 +45,12 @@ from .intents import (
     requested_verbs,
     split_actions,
 )
+from .interpreter import NOT_ON_SCREEN, ORDER, screen_wish
 from .macro_commands import match_macro
 from .navigation_commands import NAVIGATION_TOOLS
-from .outcomes import HANDOFF_PREFIX, is_failure
+from .outcomes import DECLINED_ANSWER, HANDOFF_PREFIX, is_failure, was_refused
 from .personal import handle_personal
+from .plain_speech import answered_without_acting, tidy
 from .planner import Step
 from .prompts import SYSTEM
 from .router import route_command
@@ -158,6 +163,47 @@ WORTH_MENTIONING = {"an error", "a sign-in screen", "an activation or licence no
                     "a permission or privacy question", "a question about saving", "a confirmation question"}
 CHECK_PAUSE_SECONDS = 0.8
 
+# Tools that only look. An order that used nothing else is a question, so "do that again" passes over it.
+LOOKING_TOOLS = {"list_windows", "list_apps", "list_files", "active_window", "target_window", "inspect_window",
+                 "understand_screen", "describe_screen", "find_on_screen", "read_screen", "read_popup",
+                 "system_info", "system_report", "find_files", "file_info", "read_file", "screenshot"}
+# Orders that delete, send, close or spend are never carried out a second time without being said in full.
+UNREPEATABLE_TOOLS = {"delete_typed", "empty_recycle_bin", "recycle_selected", "power", "run_command",
+                      "macro_delete", "forget_detail", "close_popup"}
+UNREPEATABLE_KEYS = {"ctrl+w", "alt+f4", "delete", "shift+delete", "ctrl+enter"}
+UNREPEATABLE_WORDS = re.compile(
+    r"\b(?:delete|erase|remove|send|close|quit|exit|empty|shut ?down|restart|sign out|log off|pay|buy|purchase|"
+    r"order|submit|post|publish|format|uninstall|clear|recycle|forget|transfer)\b", re.I)
+_DICTATION = re.compile(r"\s*(?:write|type)\b", re.I)
+# A remark about something, which starts like an order ("that was great") but asks for nothing.
+_REMARK = re.compile(r"(?:(?:ok(?:ay)?|so|and|no|right|now|then)[, ]+)*(?:this|that)(?:'s| is| was| are| looks| "
+                     r"sounds| seems)\b", re.I)
+
+
+def unrepeatable(call: Call) -> bool:
+    return (call.name in UNREPEATABLE_TOOLS or call.arguments.get("action") in ("close", "delete")
+            or str(call.arguments.get("key", "")).lower() in UNREPEATABLE_KEYS)
+
+
+def _window_title(handle) -> str:
+    """The title of one window, or "" when it cannot be read."""
+    if type(handle) is not int or handle <= 0:
+        return ""
+    try:
+        import ctypes
+        text = ctypes.create_unicode_buffer(512)
+        ctypes.windll.user32.GetWindowTextW(ctypes.c_void_p(handle), text, len(text))
+        return text.value
+    except Exception:
+        return ""
+
+
+def _foreground_title() -> str:
+    try:
+        return active_window().get("title", "")
+    except Exception:
+        return ""
+
 
 class Agent:
     def __init__(self, model, tools, store, stop, approve, max_steps=12, planning=False):
@@ -165,7 +211,12 @@ class Agent:
         self.tools = tools
         self.popup_window = 0  # the window whose pop-up was last mentioned
         self.macros = self.recorder = self.undo_log = None  # set by the factory once the agent exists
+        self.extras = None  # the optional strengths; its permission policy can only add restrictions
+        self.heard = ""  # the words of the current request, untrimmed
+        self.last_order = ""  # what "do that again" repeats
+        self.interpreter = None  # asks the model what an order means, given the screen and recent orders
         self.request = ""
+        self.acted = self.risky = self.last_risky = self.unsure = False
         self.store = store
         self.stop = stop
         self.approve = approve
@@ -182,14 +233,58 @@ class Agent:
     # ----- request routing -------------------------------------------------
 
     def run(self, request: str):
+        answer = self._route(request)
+        if self.interpreter is not None:
+            self.interpreter.remember(self.request, answer)  # so "the other one" has something to refer to
+        return answer
+
+    def _route(self, request: str):
         self.stop.check()
+        request = tidy(request)
+        if reply := answered_without_acting(strip_address(request)):
+            self.request = request
+            return reply
+        self.heard = request.strip()  # before "I want" and the like are trimmed, which changes what it asks for
         request = self.request = strip_address(request)
+        if self.interpreter is not None:
+            if AGAIN.fullmatch(request.strip(" .!")):
+                if not self.last_order:
+                    return "I have not done anything to repeat yet."
+                if self.last_risky:
+                    return (f"I will not repeat '{self.last_order}' on its own, because it can delete, close or send "
+                            "something. Say it again in full.")
+                request = self.request = self.last_order
+            self.acted = self.risky = False
+            try:
+                return self._route_order(request)
+            finally:  # also after Stop or a failure: what was started is what "that" means
+                if self.acted:
+                    said = split_orders(request, lambda p: match_command(p) or match_front_command(p, 0),
+                                        ORDER.match) or [request]
+                    self.last_order = request
+                    self.last_risky = self.risky or any(
+                        UNREPEATABLE_WORDS.search(part) for part in said if not _DICTATION.match(part))
+        return self._route_order(request)
+
+    def _route_order(self, request: str):
+        if self.interpreter is not None:
+
+            def known(part):
+                return match_command(part) or match_front_command(part, 0)
+
+            orders = split_orders(request, known, ORDER.match) or [request]
+            steps = repeat_orders(orders, known)
+            if steps != [request] or wait_seconds(request):
+                self.last_window = None
+                return self._run_steps(request, steps)
         parts = split_actions(request)
         if len(parts) > 1:
             allowed = NAVIGATION_TOOLS | {"mouse", "point_at", "open_app", "open_url", "open_folder",
                                           "new_folder", "show_numbers", "scroll_until", "read_screen",
                                           "click_number", "describe_screen", "understand_screen", "find_on_screen"}
-            if all((call := match_command(part)) and call.name in allowed for part in parts):
+            allowed.add("press_key")  # "copy and paste", "select all then copy"
+            if all((call := match_command(part) or match_front_command(part, 0)) and call.name in allowed
+                   for part in parts):
                 self.last_window = None
                 return self._run_steps(request, parts)
         if job := compose_request(request):
@@ -200,6 +295,7 @@ class Agent:
             return self._run_direct(macro, "")
         personal = handle_personal(request, self.store)
         dialogue = (conversational_turn(request) and not match_command(request)
+                    and not (self.interpreter is not None and screen_wish(self._as_said(request)))
                     and not match_front_command(request, 0) and not routine_steps(request))
         if personal is None and not dialogue and len(parts) == 1:
             understood = self._understood(request)
@@ -260,12 +356,20 @@ class Agent:
 
     def _run_steps(self, request, steps):
         results = []
-        for step in steps:
+        self.unsure = False
+        for number, step in enumerate(steps, 1):
+            if seconds := wait_seconds(step):
+                self.stop.event.wait(seconds)
+                self.stop.check()
+                results.append(f"Waited {seconds} seconds.")
+                continue
             context = f"Overall request: {request}"
             if self.last_window:
                 context += f"\nMost recently targeted window handle: {self.last_window}"
             results.append(self._run_single(step, context))
-            if is_failure(results[-1]):
+            if is_failure(results[-1]) or self.unsure:  # the later steps build on this one
+                if number < len(steps):
+                    results.append(f"I stopped at step {number} of {len(steps)}, '{step}', and did not do the rest.")
                 break
         return "\n".join(results)
 
@@ -360,6 +464,8 @@ class Agent:
         self.messages.append({"role": "user", "content": request})
         direct = (match_window_command(request, self.last_window) or match_command(request)
                   or self._popup_command(request))
+        if direct and direct.name.startswith("steer_") and direct.name not in self.tools:
+            direct = None  # without the steering tools the older rules still apply
         if not direct:
             title_request = window_title_request(request)
             if title_request:
@@ -373,8 +479,18 @@ class Agent:
                 return "Task incomplete. " + target["error"]
             direct = match_front_command(request, target["handle"])
         if direct:
-            return self._run_direct(direct, context)
+            answer = self._run_direct(direct, context)
+            # The words did not match anything visible: the model may know what was meant ("funny" -> Comedy).
+            if direct.name == "steer_click" and "I cannot see '" in answer:
+                return self._interpret(request) or answer
+            return answer
+        if (outcome := self._interpret(request)) is not None:
+            return outcome
         if not needs_tools(request):
+            if self.interpreter is not None and screen_wish(self._as_said(request)):
+                self.unsure = True
+                self.messages.append({"role": "assistant", "content": NOT_ON_SCREEN})
+                return NOT_ON_SCREEN
             return self._chat()
         try:
             return self._run_with_escalation(request)
@@ -439,7 +555,7 @@ class Agent:
         if direct.name == "read_text" and wants_summary(self.request) and isinstance(result, dict):
             reply = self._complete([{"role": "user", "content": SUMMARY_PROMPT.format(text=response[:8000])}], [])
             response = reply.text.strip() or response
-        self.messages.append({"role": "assistant", "content": response})
+        self.messages.append({"role": "assistant", "content": capped(response)})
         return response
 
     def _screen_signs(self, direct):
@@ -511,10 +627,57 @@ class Agent:
         self.messages.append({"role": "assistant", "content": reply.text})
         return reply.text
 
+    def _as_said(self, request):
+        """The person's own words for this order, when trimming was all that happened to them."""
+        return self.heard if strip_address(self.heard) == request else request
+
+    def _interpret(self, request):
+        """One step chosen by the model from the screen and recent orders, or None to carry on as before."""
+        request = self._as_said(request)
+        if self.interpreter is None or len(request.split()) > 10 or not ORDER.match(request):
+            return None
+        if (_REMARK.match(request) or request.rstrip().endswith("?") or len(split_actions(request)) > 1
+                or re.search(r"\bwindow (?:handle )?\d+", f"{self.request} {request}", re.I)):
+            return None  # chat, several actions, or a named window: not one guess about the window in front
+        try:
+            call, say = self.interpreter.decide(request, lambda m, t: self._complete(m, t), self.model_choice())
+        except InterruptedError:  # Stop is an OSError too, and must not be taken for a failed guess
+            raise
+        except Exception:
+            return None
+        if call is not None and call.name in self.tools:
+            return self._run_direct(call, "")
+        if say:
+            self.unsure = True
+            self.messages.append({"role": "assistant", "content": say})
+        return say or None
+
+    def model_choice(self):
+        """The model's schema-bound question, when this model has one; it honours Stop like any other request."""
+        choose = getattr(self.model, "choose", None)
+        if choose is None:
+            return None
+
+        def ask(messages, schema):
+            self.stop.check()
+            self.store.count("model")
+            reply = choose(messages, schema)
+            self.stop.check()
+            return reply
+
+        return ask
+
     def _run_with_escalation(self, request):
         """Try the local model, then the larger one if it is configured, the local one failed and the user agrees."""
-        outcome = self._run_model_loop(request)
-        if not (self.escalation and is_failure(outcome)):
+        try:
+            outcome = self._run_model_loop(request)
+        except (RuntimeError, ValueError) as exc:  # the local model broke down, which the larger one may not
+            if not self.escalation:
+                raise
+            outcome = f"Task incomplete. {exc}"
+            self.messages = [{"role": "system", "content": self._system_prompt},
+                             {"role": "user", "content": request}]
+        if not (self.escalation and is_failure(outcome)) or was_refused(outcome):
             return outcome
         sent = {"model": self.escalation.settings.model, "sends": request[:300] + " (and the tool results so far)"}
         if not self.approve("ask_larger_model", sent):
@@ -565,12 +728,12 @@ class Agent:
                 result = {k: v for k, v in result.items() if k != "image"}
                 result["status"] = "Screen capture attached"
             self.messages.append({"role": "tool", "tool_call_id": call.id,
-                                  "content": json.dumps(result, ensure_ascii=False)})
+                                  "content": capped(json.dumps(result, ensure_ascii=False))})
             if isinstance(result, dict) and result.get("error") == "User declined action":
                 for pending in calls[index + 1:]:
                     self.messages.append({"role": "tool", "tool_call_id": pending.id,
                                           "content": '{"error":"Skipped"}'})
-                answer = "Stopped because an action was declined."
+                answer = DECLINED_ANSWER
                 self.messages.append({"role": "assistant", "content": answer})
                 return answer
             state.record_completion(call, result)
@@ -609,6 +772,7 @@ class Agent:
             except Exception as exc:
                 results.put((None, exc))
 
+        messages, schemas = fit(self.model, messages, schemas)
         self.store.count("model")
         threading.Thread(target=request, daemon=True).start()
         while True:
@@ -628,7 +792,18 @@ class Agent:
             return {"error": "Unknown tool"}
         try:
             tool.validate(call.arguments)
+            if call.name not in LOOKING_TOOLS:
+                self.acted = True
+                self.risky = self.risky or unrepeatable(call)
+            verdict = None
+            if self.extras:  # a "never touch" app is protected in front and when its window is named by handle
+                titles = (_foreground_title(), _window_title(call.arguments.get("handle")))
+                verdict = self.extras.policy.check(call, "\n".join(filter(None, titles)))
+            if verdict is not None and verdict.kind == "denied":
+                self.store.audit(call.name, "denied")
+                return {"error": "Blocked by your permissions: " + verdict.reason}
             approval = tool.approval(call.arguments) if callable(tool.approval) else tool.approval
+            approval = approval or (verdict is not None and verdict.kind == "needs_approval")
             if approval and not self.approve(call.name, call.arguments):
                 self.store.audit(call.name, "denied")
                 return {"error": "User declined action"}

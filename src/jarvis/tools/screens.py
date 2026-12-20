@@ -96,7 +96,9 @@ def move_window_to_screen(handle: int, screen: str):
            width, height)
     if maximized:
         user32.ShowWindow(handle, SW_MAXIMIZE)
-    return {"moved": screen, "verified": user32.MonitorFromWindow(handle, 2) == target["handle"]}
+    moved = user32.MonitorFromWindow(handle, 2) == target["handle"]
+    return {"moved": screen, "verified": moved,
+            "say": "Moved the window." if moved else "The window did not move to that screen."}
 
 
 def side_by_side(first: int, second: int):
@@ -116,7 +118,9 @@ def side_by_side(first: int, second: int):
     rects = [wintypes.RECT(), wintypes.RECT()]
     for handle, rect in zip((first, second), rects, strict=True):
         user32.GetWindowRect(handle, ctypes.byref(rect))
-    return {"arranged": [first, second], "verified": rects[0].left < rects[1].left}
+    placed = rects[0].left < rects[1].left
+    return {"arranged": [first, second], "verified": placed,
+            "say": "Placed them side by side." if placed else "The windows did not move side by side."}
 
 
 def arrange_apps(first: str, second: str):

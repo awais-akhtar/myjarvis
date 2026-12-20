@@ -68,11 +68,15 @@ def listen(model_path: str):
     return " ".join(s for s in segments if s)
 
 
+class AudioRetry(RuntimeError):
+    """One turn was unusable; listening again is the right answer."""
+
+
 BLOCK = 2048  # 128 ms at 16 kHz, four Silero frames
 MAX_SPEECH_BLOCKS = 235  # roughly 30 seconds of uninterrupted speech
 
 
-def listen_for(model_path: str, stop_event, progress=None, silence_blocks=6):
+def listen_for(model_path: str, stop_event, progress=None, silence_blocks=6, level=None):
     """Wait for speech, retaining its onset, and decode only after a natural pause."""
     import numpy as np
     import sounddevice as sd
@@ -86,9 +90,11 @@ def listen_for(model_path: str, stop_event, progress=None, silence_blocks=6):
         while not stop_event.is_set():
             data, overflow = stream.read(BLOCK)
             if overflow and frames:
-                raise RuntimeError("Microphone audio was interrupted. Please repeat the request.")
+                raise AudioRetry("Microphone audio was interrupted. Please repeat the request.")
             if not recent and progress:
                 progress("Listening")
+            if level:
+                level(float(np.max(np.abs(np.frombuffer(data, dtype=np.int16).astype(np.float32)))) / 32768)
             recent.append(bytes(data))
             audio = np.frombuffer(b"".join(recent), dtype=np.int16).astype(np.float32) / 32768
             audio *= min(10.0, 0.85 / max(float(np.max(np.abs(audio))), 0.001))
@@ -105,7 +111,7 @@ def listen_for(model_path: str, stop_event, progress=None, silence_blocks=6):
             if quiet >= silence_blocks:
                 break
             if len(frames) >= MAX_SPEECH_BLOCKS:
-                raise RuntimeError("Long continuous audio. Please pause between requests.")
+                raise AudioRetry("Long continuous audio. Please pause between requests.")
     if stop_event.is_set():
         raise InterruptedError("Recording stopped")
     if progress:

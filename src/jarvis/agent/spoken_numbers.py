@@ -22,6 +22,14 @@ def _value(words: str) -> str:
     return str(total)
 
 
+_OFFICE_NUMBER = re.compile(rf"(\b(?:slide|position|number|[a-z]|with|and|size to) )({_WORD})\b", re.I)
+
+
+def office_digits(text: str) -> str:
+    """Normalize quantities only for numeric Office patterns, leaving names and dictated text intact."""
+    return _OFFICE_NUMBER.sub(lambda match: match[1] + _value(match[2]), text)
+
+
 def as_digits(text: str) -> str:
     if "'" in text or '"' in text:  # quoted words are to be written exactly as said
         return text

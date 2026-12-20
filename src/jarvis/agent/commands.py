@@ -8,19 +8,23 @@ from ..models.types import Call
 from ..tools.actions import POWERSHELL
 from ..tools.desktop import SETTINGS_PAGES
 from ..tools.focus import match_window
-from ..tools.keys import KEY_SEQUENCES
+from ..tools.keys import APP_SHORTCUTS, KEY_SEQUENCES
 from .browser_commands import match_browser
 from .device_commands import match_device
 from .document_commands import match_document
 from .everyday_commands import match_everyday
+from .extra_commands import match_extras, match_extras_late
 from .form_commands import match_forms
 from .navigation_commands import match_navigation
 from .office_commands import match_office
+from .plain_speech import natural_command
 from .research_commands import match_research
+from .skill_commands import match_skills
 from .spoken_numbers import as_digits
 from .undo_commands import match_undo
 from .wake import NAME
 from .watch_commands import match_watch
+from .window_commands import match_window as match_window_state
 
 QUOTED = r"""(['"])(.*?)\1"""
 # An application name is a short phrase; commas and quotes mean the sentence holds more than one instruction.
@@ -36,7 +40,9 @@ SPOKEN_KEYS = {
     "bigger": "ctrl+plus", "smaller": "ctrl+minus", "new document": "ctrl+n", "new window": "ctrl+n",
     "snap left": "win+left", "snap window left": "win+left", "snap right": "win+right",
     "snap window right": "win+right", "show desktop": "win+d", "switch window": "alt+tab",
-    "next window": "alt+tab",
+    "next window": "alt+tab", "switch windows": "alt+tab", "switch tab": "ctrl+tab", "switch tabs": "ctrl+tab",
+    "switch to next tab": "ctrl+tab", "go to next tab": "ctrl+tab", "switch to previous tab": "ctrl+shift+tab",
+    "go to previous tab": "ctrl+shift+tab",
     "bold": "ctrl+b", "italic": "ctrl+i", "underline": "ctrl+u", "print": "ctrl+p", "open file": "ctrl+o",
     "reopen closed tab": "ctrl+shift+t", "reopen tab": "ctrl+shift+t", "next tab": "ctrl+tab",
     "previous tab": "ctrl+shift+tab", "address bar": "ctrl+l", "go to address bar": "ctrl+l",
@@ -124,11 +130,24 @@ KEYS = "|".join(re.escape(name) for name in sorted(KEY_SEQUENCES, key=len, rever
 # Spoken volume phrases, and the media key that each one presses.
 VOLUME_PHRASES = {r"(?:turn (?:the )?volume up|volume up|louder|turn it up)": "volumeup",
                   r"(?:turn (?:the )?volume down|volume down|quieter|turn it down)": "volumedown"}
+VOLUME_PHRASES.update({
+    r"(?:(?:increase|raise) (?:the )?(?:volume|sound)|turn up the (?:volume|sound))": "volumeup",
+    r"(?:(?:decrease|lower|reduce) (?:the )?(?:volume|sound)|turn down the (?:volume|sound))": "volumedown"})
+_BRIGHTNESS_STEP = re.compile(r"(increase|raise|turn up|decrease|lower|reduce|turn down|dim) "
+                              r"(?:the )?(?:screen )?(?:brightness|screen brightness)", re.I)
+# How a thing works or what a word means is conversation, not a question about this computer.
+_NOT_ABOUT_THIS_PC = re.compile(
+    r"^(?:explain\b|why\b|how (?:do|can|should|would) (?:i|you|we)\b(?! check| see| find)|how to\b|"
+    r"what(?:'s| is| are) (?:a |an )?(?:memory|ram|cpu|gpu|operating system|wi-?fi|printer|uptime)$)|"
+    r"\b(?:work|works)$", re.I)
 _ADDRESS = re.compile(
     r"^(?:(?:hey|ok|okay)[, ]+)?(?:" + NAME + r"\b[,!. ]*)?"
     r"(?:(?:can|could|would|will) you\s+(?!explain))?(?:(?:please|kindly)[, ]+)?"
     r"(?:(?:i(?:'d| would)? ?(?:want|need|wish|like)(?: you)?(?: to)?|let's|go ahead and|you (?:can|should|may))\s+)?"
     r"(?:(?:please|kindly)[, ]+)?", re.I)
+
+
+OPENED_BY_KEY = {"ctrl+t", "ctrl+n", "ctrl+shift+t", "ctrl+shift+n", "ctrl+o", "win+r", "win+v", "win+period"}
 
 
 def key_phrase(text: str) -> str | None:
@@ -180,13 +199,13 @@ def strip_address(text: str) -> str:
     if bare != text:
         bare = re.sub(r",?\s+please[.?!]*$|[?!]+$", "", bare, flags=re.I)
     # "open my Chrome browser" means the app called Chrome.
-    return as_digits(_NAMED_BROWSER.sub(r"\1 \2", bare or text))
+    return natural_command(as_digits(_NAMED_BROWSER.sub(r"\1 \2", bare or text)), APP_SHORTCUTS)
 
 
 def window_title_request(text):
     """Extract an explicitly named window for unique title resolution."""
     match = re.fullmatch(r"(focus(?: window)?|switch to|close window) (.+?)\.?", text.strip(), re.I)
-    if not match or match[2].isdigit():
+    if not match or match[2].isdigit() or key_phrase(text):  # "switch to the next tab" is a key press
         return None
     title = match[2].strip().strip("'\x22")
     return (("close" if match[1].lower() == "close window" else "focus"), title) if title else None
@@ -218,7 +237,7 @@ def app_target(text: str) -> tuple[str, str, bool] | None:
     bare = re.fullmatch(rf"(close|minimize|maximize|restore|inspect|read|look at|switch to|go to|focus|show|bring up) "
                         rf"(?:the )?{_APP}( app| window)?", text, re.I)
     if (bare and bare[2].lower() not in NOT_APPS and bare[2].split()[0].lower() not in PRONOUNS
-            and not bare[2].lower().endswith(" mode")):  # "switch to night mode" is a routine, not an app
+            and not bare[2].lower().endswith((" mode", " tab"))):  # "switch to night mode" is a routine, not an app
         verb = {"read": "inspect", "look at": "inspect", "switch to": "focus", "go to": "focus", "show": "focus",
                 "bring up": "focus"}.get(bare[1].lower(), bare[1].lower())
         return bare[2], f"{verb} it", not bare[3]
@@ -252,11 +271,17 @@ CLOSE_POPUP = re.compile(rf"(?:close|dismiss|cancel|skip|decline|get rid of) {_P
 
 def match_window_command(text: str, handle: int | None) -> Call | None:
     """Route explicit window and named-control instructions to the tool layer."""
+    # "click number three", "the first video" and "scroll down a bit" are not names of controls in a window.
+    spoken = match_skills(text.strip().rstrip("."))
+    if spoken and (spoken.name == "steer_pick" or spoken.arguments.get("amount") in {"small", "big"}):
+        return spoken  # plain "scroll down" keeps its older meaning for a named window
+    if re.fullmatch(r"click (?:on )?number \d+", text.strip().rstrip("."), re.I):
+        return match_command(text)
     if handle is not None:
         for pattern, tool in ((READ_POPUP, "read_popup"), (CLOSE_POPUP, "close_popup")):
             if pattern.fullmatch(text.strip().rstrip(".?")):
                 return Call("direct", tool, {"handle": handle})
-    if call := match_undo(text.strip().rstrip(".")) or match_everyday(text):
+    if call := match_undo(text.strip().rstrip(".")) or match_everyday(text) or match_extras(text.strip().rstrip(".")):
         return call
     if handle is not None and (call := match_browser(text, handle)):
         return call
@@ -273,7 +298,7 @@ def match_window_command(text: str, handle: int | None) -> Call | None:
     match = re.fullmatch(typed, text, re.I)
     if match:
         return Call("direct", "input_action", {"handle": handle, "action": "type", "text": match[2]})
-    match = re.fullmatch(rf"press ({KEYS})", text, re.I)
+    match = re.fullmatch(rf"(?:press|hit) ({KEYS})", text, re.I)
     key = match[1].lower() if match else key_phrase(text)
     if key:
         return Call("direct", "press_key", {"handle": handle, "key": key})
@@ -395,10 +420,15 @@ def _arrange_command(text: str) -> Call | None:
 
 def match_command(text: str) -> Call | None:
     text = text.strip().rstrip(".")
+    command = re.sub(r"\b(?:visual studio code|vs ?code)\b", "vs code", text.casefold()).replace(" the ", " ")
+    if command in APP_SHORTCUTS:
+        return Call("direct", "app_shortcut", {"command": command})
     match = re.fullmatch(r"run powershell:? (.+)", text, re.I | re.S)
     if match:
         argv = [*POWERSHELL, match[1].strip()]
         return Call("direct", "run_command", {"argv": json.dumps(argv)})
+    if call := match_skills(text):
+        return call
     simple = {"list windows": "list_windows", "list apps": "list_apps",
               "active window": "active_window", "list files": "list_files"}
     if text.lower() in simple:
@@ -410,15 +440,16 @@ def match_command(text: str) -> Call | None:
     match = re.fullmatch(rf"(?:open|show|go to) (?:the )?({pages}) settings", text, re.I)
     if match:
         return Call("direct", "open_settings", {"page": match[1].lower()})
-    if call := (match_undo(text) or match_everyday(text) or match_watch(text) or match_document(text)
-                or match_forms(text)
+    if call := (match_undo(text) or match_everyday(text) or match_extras(text) or match_watch(text)
+                or match_document(text) or match_forms(text)
                 or (not _ON_A_SITE.search(text) and match_research(text))  # "... on Wikipedia" opens the site
                 or match_navigation(text) or match_office(text) or match_device(text) or _arrange_command(text)
-                or match_browser(text, None)):
+                or match_window_state(text) or match_extras_late(text) or match_browser(text, None)):
         return call
     if call := _file_command(text):
         return call
-    if len(text.split()) <= INFO_MAX_WORDS and not INFO_CHANGES.search(text):
+    if (len(text.split()) <= INFO_MAX_WORDS and not INFO_CHANGES.search(text)
+            and not _NOT_ABOUT_THIS_PC.search(text.rstrip("?"))):
         for topic, pattern in INFO_TOPICS.items():
             if re.search(pattern, text, re.I):
                 return Call("direct", "system_info", {"topic": topic})
@@ -457,8 +488,12 @@ def match_command(text: str) -> Call | None:
     match = re.fullmatch(r"(?:copy|put) (['\"]?)(.+?)\1 (?:to|on|onto|into) (?:my |the )?clipboard", text, re.I)
     if match:
         return Call("direct", "clipboard", {"action": "set", "text": match[2]})
+    if step := _BRIGHTNESS_STEP.fullmatch(text):
+        up = step[1].lower() in {"increase", "raise", "turn up"}
+        return Call("direct", "brightness", {"action": "up" if up else "down"})
     match = re.fullmatch(r"(?:(?:turn )?(?:the )?brightness (up|down)|make (?:it|the screen) (brighter|dimmer|darker)|"
-                         r"(?:set )?(?:the )?brightness (?:to )?(\d{1,3}) ?(?:%|percent)?)", text, re.I)
+                         r"(?:set )?(?:the )?brightness (?:to )?(\d{1,3}) ?(?:%|percent)?)"
+                         r"(?: a (?:bit|little))?", text, re.I)
     if match:
         if match[3]:
             return Call("direct", "brightness", {"action": "set", "level": int(match[3])})
@@ -493,7 +528,9 @@ def match_command(text: str) -> Call | None:
         return Call("direct", "open_url", {"url": "https://" + match[1]})
     match = re.fullmatch(rf"(?:open|launch) ({APP_NAME})", text, re.IGNORECASE)
     if match and not re.search(r"\b(?:then|and)\b", match.group(1), re.I):
-        target = match.group(1).strip()
+        if key_phrase(text) in OPENED_BY_KEY:  # "open a new tab" is Ctrl+T, not an application
+            return None
+        target = re.sub(r"^(?:the|my) ", "", match.group(1).strip(), flags=re.I)
         if target.startswith(("https://", "http://")):
             return Call("direct", "browse", {"url": target})
         return Call("direct", "open_app", {"app": target})

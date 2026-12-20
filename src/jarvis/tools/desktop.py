@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import focus
-from .keys import KEY_SEQUENCES
+from .keys import APP_SHORTCUTS, KEY_SEQUENCES
 
 CLOSE_TIMEOUT_SECONDS = 10
 VERSION_SUFFIX = re.compile(r"\s+(?:\d{4}|\d+(?:\.\d+)*|\(x\d+\))$")
@@ -161,12 +161,12 @@ def open_app(app: str):
             if not explorer:
                 raise RuntimeError("Windows Explorer is unavailable")
             subprocess.Popen([explorer, "shell:AppsFolder\\" + target], shell=False)
-        return {"launched": app}
+        return {"launched": app, "say": f"Opened {app}."}
     executable = shutil.which(allowed[name])
     if not executable:
         raise RuntimeError(f"{app} is not available on PATH")
     subprocess.Popen([executable], shell=False)
-    return {"launched": app}
+    return {"launched": app, "say": f"Opened {app}."}
 
 
 def window_action(handle: int, action: str):
@@ -176,7 +176,9 @@ def window_action(handle: int, action: str):
     if action == "focus":
         focus.bring_to_front(handle)
     elif action in focus.SHOW_STATES:
-        return {"action": action, "handle": handle, "verified": focus.show(handle, action)}
+        done = focus.show(handle, action)
+        return {"action": action, "handle": handle, "verified": done,
+                "say": f"{action.capitalize()} done." if done else f"The window did not {action}."}
     elif action == "close":
         import ctypes
         import time
@@ -198,11 +200,13 @@ def window_action(handle: int, action: str):
         deadline = time.monotonic() + CLOSE_TIMEOUT_SECONDS
         while is_open():
             if time.monotonic() >= deadline:
-                return {"action": action, "handle": handle, "verified": False}
+                return {"action": action, "handle": handle, "verified": False,
+                        "say": "The window is still open; it may be asking you something."}
             time.sleep(0.05)
     else:
         raise ValueError("Unknown window action")
-    return {"action": action, "handle": handle, "verified": True}
+    said = "Window closed." if action == "close" else "Window focused."
+    return {"action": action, "handle": handle, "verified": True, "say": said}
 
 
 def input_action(handle: int, action: str, x: int = 0, y: int = 0, text: str = "",
@@ -226,7 +230,8 @@ def input_action(handle: int, action: str, x: int = 0, y: int = 0, text: str = "
         draw_shape(handle, text)
     else:
         raise ValueError("Unknown input action")
-    return {"performed": action}
+    said = {"type": "Typed.", "click": "Clicked.", "scroll": "Scrolled.", "draw": "Drawn."}[action]
+    return {"performed": action, "say": said}
 
 
 MAX_SHAPES = 4
@@ -347,11 +352,26 @@ def type_unicode(handle: int, text: str, cancel_event=None, pause_event=None):
         events = (Input * len(sequence))(*sequence)
         if sender(len(sequence), events, ctypes.sizeof(Input)) != len(sequence):
             raise RuntimeError("Windows rejected Unicode keyboard input.")
-        time.sleep(0.04)
+        time.sleep(0.04)  # quicker paces garbled letters in Windows 11 Notepad while the model was busy
     # Give the foreground app time to consume its final queued key events
     # before a following command such as Save is dispatched.
     if text:
         time.sleep(0.15)
+
+
+def app_shortcut(command: str):
+    import psutil
+    import win32gui
+    import win32process
+
+    executable, key = APP_SHORTCUTS[command]
+    handle = active_window()["handle"]
+    _, pid = win32process.GetWindowThreadProcessId(handle)
+    if psutil.Process(pid).name().casefold() != executable:
+        raise ValueError(f"Bring {executable} to the front first")
+    if executable == "explorer.exe" and win32gui.GetClassName(handle) not in {"CabinetWClass", "ExploreWClass"}:
+        raise ValueError("Bring a File Explorer folder to the front first")
+    return press_key(handle, key)
 
 
 def press_key(handle: int, key: str):
@@ -372,7 +392,7 @@ def press_key(handle: int, key: str):
         while active_window()["title"] == before and time.monotonic() < deadline:
             time.sleep(0.1)
     time.sleep(KEY_SETTLE_SECONDS)
-    return {"pressed": key, "handle": handle}
+    return {"pressed": key, "handle": handle, "say": f"Pressed {key}."}
 
 
 def open_url(url: str):
@@ -382,7 +402,7 @@ def open_url(url: str):
     if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or len(url) > 2000:
         raise ValueError("Only plain http or https addresses can be opened")
     os.startfile(url)
-    return {"opened": url}
+    return {"opened": url, "say": f"Opened {parts.hostname}."}
 
 
 # Spoken page name -> Settings address. Pages only open; nothing here changes a setting.
@@ -405,7 +425,7 @@ def open_settings(page: str):
     if page not in SETTINGS_PAGES:
         raise ValueError("Supported pages: " + ", ".join(SETTINGS_PAGES))
     os.startfile("ms-settings:" + SETTINGS_PAGES[page])
-    return {"opened": page}
+    return {"opened": page, "say": f"Opened {page} settings."}
 
 
 

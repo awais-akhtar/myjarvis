@@ -7,7 +7,6 @@ import socket
 import subprocess
 import threading
 import time
-from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from ..config import LLAMA_SERVER, QWEN_MODEL, QWEN_PROJECTOR, vision_assets_available
@@ -62,7 +61,7 @@ class VisionModel:
                 with urlopen(request, timeout=1) as response:
                     if response.status == 200:
                         return
-            except (URLError, TimeoutError):
+            except OSError:  # not listening yet
                 pass
             time.sleep(0.25)
         self.close()
@@ -105,6 +104,10 @@ class VisionModel:
             if on_content:
                 return stream_post(url, headers, payload, on_content, timeout=timeout)
             return post(url, headers, payload, timeout=timeout)
+        except RuntimeError as error:
+            if self.cancel_event and self.cancel_event.is_set():  # Stop closed the server under the request
+                raise InterruptedError("Stopped") from error
+            raise
         finally:
             finished.set()
             watcher.join(timeout=6)

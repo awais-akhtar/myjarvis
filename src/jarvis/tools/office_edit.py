@@ -5,6 +5,7 @@ nothing; only an explicit "save" writes the file, and only to the place it alrea
 """
 import contextlib
 import re
+from pathlib import Path
 
 from . import desktop, office
 
@@ -119,14 +120,20 @@ def add_text(text: str, heading: bool = False):
     return {"added": text, "verified": text in written, "say": f"Added the {kind}."}
 
 
-def format_selection(effect: str):
+def format_selection(effect: str, size: int = 0):
     """Make the selected text or cells bold, italic or underlined."""
-    if effect not in FORMATS:
+    if effect == "size":
+        if not 6 <= size <= 96:
+            raise ValueError("Choose a font size from 6 to 96 points")
+    elif effect not in FORMATS:
         raise ValueError("Formats: " + ", ".join(FORMATS))
     name = _in_front()
     app, _ = _file(name)
     try:
         font = app.ActiveWindow.Selection.TextRange.Font if name == "PowerPoint" else app.Selection.Font
+        if effect == "size":
+            font.Size = size
+            return {"verified": font.Size == size, "say": f"Set the font size to {size} points."}
         setattr(font, FORMATS[effect], 2 if (name, effect) == ("Excel", "underline") else True)
     except Exception as exc:
         raise RuntimeError(f"Select the text to change in {name} first") from exc
@@ -146,6 +153,135 @@ def set_cell(cell: str, value: str):
     # Excel hands whole numbers back as floats, which still compare equal; it drops the guarding apostrophe.
     return {"cell": cell, "verified": target.Value in (content, office.safe_cell(content)),
             "say": f"Put {value} in {cell}."}
+
+
+def excel_range(operation: str, start: str, end: str, destination: str = ""):
+    """Scope every reference to two literal A1 addresses on the active worksheet."""
+    start, end = start.upper(), end.upper()
+    if not all(CELL.fullmatch(address) for address in (start, end)):
+        raise ValueError("Give a range such as A2 to B10")
+    app, book = _file("Excel")
+    address = f"{start}:{end}"
+    cells = book.ActiveSheet.Range(address)
+    if operation == "select":
+        if destination:
+            raise ValueError("Selection does not take a destination")
+        cells.Select()
+        if app.Selection.Address != cells.Address:
+            raise RuntimeError("Excel did not select the requested cells")
+        return {"verified": True, "say": f"Selected {address}."}
+    functions = {"average": "Average", "sum": "Sum", "minimum": "Min", "maximum": "Max", "count": "Count"}
+    if operation not in functions:
+        raise ValueError("Unsupported range operation")
+    if operation != "count" and not app.WorksheetFunction.Count(cells):
+        raise ValueError("The range contains no numbers")
+    value = getattr(app.WorksheetFunction, functions[operation])(cells)
+    if destination:
+        destination = destination.upper()
+        if not CELL.fullmatch(destination):
+            raise ValueError("Provide a single destination cell")
+        target = book.ActiveSheet.Range(destination)
+        if target.Value is not None or target.HasFormula or target.MergeCells:
+            raise ValueError("Choose an empty, unmerged destination cell")
+        if app.Intersect(cells, target) is not None:
+            raise ValueError("Choose a destination outside the source range")
+        formula = f"={functions[operation].upper()}({address})"
+        target.Formula = formula
+        if target.Formula != formula:
+            raise RuntimeError("Excel did not confirm the formula")
+        return {"verified": True, "formula": formula, "say": f"Inserted the {operation} formula in {destination}."}
+    return {"value": value, "say": f"The {operation} for {address} is {value:g}."}
+
+
+def worksheet(name: str = ""):
+    """List worksheets or activate one by exact name without creating a sheet."""
+    _, book = _file("Excel")
+    sheets = book.Worksheets
+    if not name:
+        names = [sheets.Item(i).Name for i in range(1, min(sheets.Count, 30) + 1)]
+        return {"say": f"{sheets.Count} worksheets. " + ", ".join(names)}
+    sheet = sheets.Item(name)
+    if sheet.Visible != -1:
+        raise ValueError("That sheet is hidden")
+    sheet.Activate()
+    if book.ActiveSheet.Name != sheet.Name:
+        raise RuntimeError("Excel did not activate that worksheet")
+    return {"verified": True, "say": f"Switched to {sheet.Name}."}
+
+
+def word_counts():
+    _, doc = _file("Word")
+    words, pages = doc.ComputeStatistics(0), doc.ComputeStatistics(2)
+    summary = f"{words} word{'s' if words != 1 else ''} and {pages} page{'s' if pages != 1 else ''}"
+    return {"words": words, "pages": pages, "say": f"The document has {summary}."}
+
+
+def word_find(text: str):
+    """Locate a literal phrase in the main story without replacing any text."""
+    if not text.strip() or len(text) > 120:
+        raise ValueError("Give a phrase of up to 120 characters")
+    _, doc = _file("Word")
+    body = doc.Content
+    search = body.Find
+    search.ClearFormatting()
+    if not search.Execute(text.replace("^", "^^"), False, False, False, False, False, True, 0, False):
+        return {"found": False, "say": "I could not find that phrase in the document body."}
+    if body.Text.casefold() != text.casefold():
+        raise RuntimeError("Word returned a different phrase")
+    body.Select()
+    return {"found": True, "verified": True, "say": "Selected the first match in Word."}
+
+
+def word_table(rows: int, columns: int):
+    if not (1 <= rows <= 100 and 1 <= columns <= 20):
+        raise ValueError("Use 1 to 100 rows and 1 to 20 columns")
+    _, doc = _file("Word")
+    # Tables.Add replaces a noncollapsed range. Preserve the body and final paragraph mark.
+    end = doc.Content.End - 1
+    table = doc.Tables.Add(doc.Range(end, end), rows, columns)
+    if (table.Rows.Count, table.Columns.Count) != (rows, columns):
+        raise RuntimeError("Word did not confirm the table dimensions. Check the document before retrying.")
+    return {"verified": True, "say": f"Added a table with {rows} rows and {columns} columns."}
+
+
+def slide_action(action: str, number: int, title: str = "", position: int = 0):
+    app, deck = _file("PowerPoint")
+    count = deck.Slides.Count
+    if not 1 <= number <= count:
+        raise ValueError(f"Choose a slide from 1 to {count}")
+    slide = deck.Slides.Item(number)
+    if action == "move":
+        if not 1 <= position <= count:
+            raise ValueError("Choose a position within the deck")
+        identity = slide.SlideID
+        slide.MoveTo(position)
+        return {"verified": deck.Slides.Item(position).SlideID == identity, "say": f"Moved slide to {position}."}
+    if action == "retitle":
+        if not title.strip() or len(title) > 200 or not slide.Shapes.HasTitle:
+            raise ValueError("Use a slide with a title placeholder and a title of 1 to 200 characters")
+        heading = slide.Shapes.Title.TextFrame.TextRange
+        heading.Text = title
+        if slide.Shapes.Title.TextFrame.TextRange.Text != title:
+            raise RuntimeError("PowerPoint did not confirm the new title")
+        return {"verified": True, "say": f"Updated the title of slide {number}."}
+    if action == "read":
+        texts = []
+        for shape in slide.Shapes:
+            if shape.HasTextFrame and shape.TextFrame.HasText:
+                texts.append(str(shape.TextFrame.TextRange.Text))
+        return {"say": " ".join(texts)[:2000] or "This slide has no readable text."}
+    if action == "duplicate":
+        copy = slide.Duplicate()
+        if deck.Slides.Count != count + 1 or copy.Item(1).SlideIndex != number + 1:
+            raise RuntimeError("Check the presentation before trying another copy")
+        return {"verified": True, "say": f"Copied slide {number} to slide {number + 1}."}
+    if action != "show":
+        raise ValueError("Unsupported slide operation")
+    view = app.ActiveWindow.View
+    view.GotoSlide(number)
+    if view.Slide.SlideID != slide.SlideID:
+        raise RuntimeError("PowerPoint did not confirm the requested slide")
+    return {"verified": True, "say": f"Showing slide {number}."}
 
 
 def _last_row(sheet) -> int:
@@ -174,21 +310,99 @@ def total_column(column: str):
             "say": f"The total of column {column} is {target.Value}, in {column}{last + 1}."}
 
 
-def add_chart():
-    """A column chart of the sheet's table, leaving out a total row."""
+def export_pdf(files, app: str, path: str):
+    from tempfile import TemporaryDirectory
+
+    from .pdf import load_pdf
+
+    target = files.resolve(path)
+    if app not in APPS or target.suffix.lower() != ".pdf" or target.exists():
+        raise ValueError("Specify an Office app and a new workspace PDF name")
+    _, document = _file(app)
+    with TemporaryDirectory() as folder:
+        temp = Path(folder) / "export.pdf"
+        if app == "Word":
+            document.ExportAsFixedFormat(str(temp), 17)
+        elif app == "Excel":
+            document.ExportAsFixedFormat(0, str(temp))
+        else:
+            document.SaveCopyAs(str(temp), 32)
+        pages = len(load_pdf(temp).pages)
+        with target.open("xb") as output:
+            output.write(temp.read_bytes())
+    return {"verified": True, "pages": pages, "say": f"Exported {target.name}."}
+
+
+def design_word(style: str):
+    """Format built-in styles without replacing the author's text."""
+    if style not in office.STYLES:
+        raise ValueError("Unknown document style")
+    _, doc = _file("Word")
+    background, heading, body, accent = office.STYLES[style]
+    dark = sum(background) < 360
+    for index, size, color in ((-1, 11, (35, 40, 50) if dark else body),
+                               (-63, 30, background if dark else heading),
+                               (-2, 20, background if dark else heading), (-3, 15, accent)):
+        item = doc.Styles.Item(index)
+        item.Font.Name = office.FONT if index == -1 else office.TITLE_FONT
+        item.Font.Size = size
+        item.Font.Color = office.colour(color)
+        item.ParagraphFormat.SpaceAfter = 8
+        if index != -1:
+            item.ParagraphFormat.KeepWithNext = True
+    return {"verified": doc.Styles.Item(-2).Font.Size == 20, "say": f"Applied {style} document styles."}
+
+
+CHART_TYPES = {"column": 51, "bar": 57, "line": 4, "pie": 5, "area": 1, "scatter": -4169}
+
+
+def add_chart(kind: str = "column", source: str = "", title: str = ""):
+    """Use a rectangular range, a selection, or the sheet's used cells."""
+    if kind not in {*CHART_TYPES, "table"}:
+        raise ValueError("Unknown Excel visualization")
     app, _ = _file("Excel")
     sheet = app.ActiveSheet
-    used = sheet.UsedRange
-    last, width = _last_row(sheet), used.Columns.Count
-    if str(sheet.Range(f"A{last}").Value).strip().casefold() == "total":
-        last -= 1
-    if last < 2 or width < 2:
+    if source == "selection":
+        data = app.Selection
+    elif source:
+        endpoints = source.upper().split(":")
+        if len(endpoints) != 2 or not all(CELL.fullmatch(cell) for cell in endpoints):
+            raise ValueError("Provide a single range such as B2:D10")
+        data = sheet.Range(source)
+    else:
+        data = sheet.UsedRange
+    rows, width = data.Rows.Count, data.Columns.Count
+    if data.Areas.Count != 1 or rows > 50000 or width > 100:
+        raise ValueError("Choose one range of up to 50000 rows and 100 columns")
+    if not source and str(data.Cells(rows, 1).Value).strip().casefold() == "total":
+        rows -= 1
+        data = data.Resize(rows, width) if rows else data
+    if rows < 2 or width < 2:
         raise ValueError("A chart needs a header row, labels and at least one column of numbers")
-    end = chr(ord("A") + min(width, 26) - 1)
+    if kind == "table":
+        headers = [str(value or "").strip().casefold() for value in data.Rows(1).Value[0]]
+        if "" in headers or len(set(headers)) != width:
+            raise ValueError("Use unique, nonempty column names")
+        table = sheet.ListObjects.Add(1, data, None, 1)
+        table.TableStyle = "TableStyleMedium2"
+        return {"verified": table.Range.Address == data.Address, "say": f"Created table {table.Name}."}
+    if kind in {"pie", "scatter"} and width != 2:
+        raise ValueError("Choose two columns for this chart")
     before = sheet.Shapes.Count
-    shape = sheet.Shapes.AddChart2(201, 51, used.Left + used.Width + 30, used.Top, 420, 260)
-    shape.Chart.SetSourceData(sheet.Range(f"A1:{end}{last}"))
-    return {"verified": sheet.Shapes.Count == before + 1, "say": "Added a chart."}
+    shape = sheet.Shapes.AddChart2(-1, CHART_TYPES[kind], data.Left + data.Width + 30, data.Top, 420, 260)
+    try:
+        chart = shape.Chart
+        chart.SetSourceData(data, 2)
+        if title:
+            chart.HasTitle = True
+            chart.ChartTitle.Text = title
+        valid = sheet.Shapes.Count == before + 1 and chart.SeriesCollection().Count > 0
+        if not valid:
+            raise ValueError("Excel could not confirm a chart series")
+    except Exception:
+        shape.Delete()
+        raise
+    return {"verified": True, "say": f"Added {'an' if kind == 'area' else 'a'} {kind} chart."}
 
 
 def start_slideshow():

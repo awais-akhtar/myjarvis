@@ -4,12 +4,13 @@ import os
 from uuid import uuid4
 
 from .. import hardware
-from ..http import post
+from ..http import post, stream_lines
 from ..protocol import normalize_model_name, parse_text_calls
 from ..types import Call, Reply, require_arguments
 from .openai_compatible import function_tools
 
 OUTPUT_TOKENS = 512
+KEEP_ALIVE = os.getenv("JARVIS_KEEP_ALIVE", "20m")  # reloading the model costs about ten seconds
 
 
 def _options() -> dict:
@@ -43,13 +44,17 @@ def _convert(messages: list[dict]) -> list[dict]:
     return converted
 
 
-def complete(settings, messages: list[dict], tools: list[dict]) -> Reply:
+def complete(settings, messages: list[dict], tools: list[dict], on_delta=None) -> Reply:
+    """``on_delta`` hears a plain answer as it is written; replies that may call tools are read whole."""
     payload = {"model": normalize_model_name(settings.model), "messages": _convert(messages),
-               "stream": False, "keep_alive": "2m", "options": _options()}
+               "stream": False, "keep_alive": KEEP_ALIVE, "options": _options()}
     if tools:
         payload["tools"] = function_tools(tools)
     headers = {"Authorization": f"Bearer {settings.api_key}"} if settings.api_key else {}
-    message = post(settings.base_url.removesuffix("/v1") + "/api/chat", headers, payload)["message"]
+    url = settings.base_url.removesuffix("/v1") + "/api/chat"
+    if on_delta and not tools:
+        return Reply(stream_lines(url, headers, payload, on_delta), [])
+    message = post(url, headers, payload)["message"]
     calls = [Call(call.get("id") or uuid4().hex, call["function"]["name"],
                   require_arguments(call["function"].get("arguments", {})))
              for call in message.get("tool_calls") or []]
@@ -59,3 +64,20 @@ def complete(settings, messages: list[dict], tools: list[dict]) -> Reply:
         if text_calls:
             return Reply("", [Call(uuid4().hex, name, args) for name, args in text_calls])
     return Reply(message.get("content") or "", calls)
+
+
+def choose(settings, messages: list[dict], schema: dict) -> str:
+    """One short answer held to ``schema``, at temperature 0 so the same order is read the same way."""
+    payload = {"model": normalize_model_name(settings.model), "messages": _convert(messages), "stream": False,
+               "format": schema, "keep_alive": KEEP_ALIVE, "options": {**_options(), "temperature": 0.0,
+                                                                        "num_predict": 120}}
+    headers = {"Authorization": f"Bearer {settings.api_key}"} if settings.api_key else {}
+    url = settings.base_url.removesuffix("/v1") + "/api/chat"
+    return post(url, headers, payload)["message"].get("content") or ""
+
+
+def warm_up(settings) -> None:
+    """Load the model before the first order, so that order does not wait for it."""
+    payload = {"model": normalize_model_name(settings.model), "messages": [], "keep_alive": KEEP_ALIVE,
+               "options": _options()}
+    post(settings.base_url.removesuffix("/v1") + "/api/chat", {}, payload)

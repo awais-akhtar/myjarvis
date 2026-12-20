@@ -193,7 +193,7 @@ class ControlSession:
             wrapper.set_edit_text(text)
         else:
             raise ValueError("Unsupported control action.")
-        result = {"performed": action, "target": target.name}
+        result = {"performed": action, "target": target.name, "say": f"Done: {action.replace('_', ' ')} {target.name}."}
         if action in {"toggle", "select", "expand", "collapse"}:
             deadline = time.monotonic() + 0.6
             while True:

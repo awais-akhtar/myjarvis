@@ -8,14 +8,14 @@ using System.Security.Cryptography;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("0.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.1.1.0")]
 [assembly: System.Reflection.AssemblyProduct("Jarvis for Windows")]
 
 internal sealed class WindowsSetup : Form
 {
-    const string Release = "https://github.com/awais-akhtar/myjarvis/releases/download/v0.1.0/";
+    const string Release = "https://github.com/awais-akhtar/myjarvis/releases/download/v0.1.1/";
     readonly string home = Path.Combine(Environment.GetFolderPath(
-        Environment.SpecialFolder.LocalApplicationData), "Programs", "MyJarvis", "0.1.0");
+        Environment.SpecialFolder.LocalApplicationData), "Programs", "MyJarvis", "0.1.1");
     readonly Label status = new Label { Left = 24, Top = 82, Width = 470, Height = 70 };
     readonly ProgressBar progress = new ProgressBar { Left = 24, Top = 155, Width = 462 };
     readonly Button install = new Button { Left = 304, Top = 202, Width = 182, Height = 40, Text = "Install and launch" };
@@ -25,7 +25,7 @@ internal sealed class WindowsSetup : Form
 
     WindowsSetup()
     {
-        Text = "Jarvis 0.1.0   |   Windows x64";
+        Text = "Jarvis 0.1.1   |   Windows x64";
         Font = new Font("Segoe UI", 10);
         ClientSize = new Size(510, 266);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -37,7 +37,7 @@ internal sealed class WindowsSetup : Form
         Controls.AddRange(new Control[] { status, progress, install });
         status.Text = "Installs Jarvis, Whisper and Qwen vision for this user.\nAllow 6 GB of free space and about 2.3 GB of downloads.\nThe microphone stays off until you select a voice mode.";
         if (File.Exists(Path.Combine(home, "Jarvis.exe"))) install.Text = "Launch Jarvis";
-        client.Headers[HttpRequestHeader.UserAgent] = "Jarvis-Windows-Setup/0.1.0";
+        client.Headers[HttpRequestHeader.UserAgent] = "Jarvis-Windows-Setup/0.1.1";
         client.DownloadProgressChanged += (s, e) => progress.Value = Math.Max(0, Math.Min(100, e.ProgressPercentage));
         install.Click += async (s, e) => await Run();
         FormClosing += (s, e) => {
@@ -110,7 +110,7 @@ internal sealed class WindowsSetup : Form
             }
             string menu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-            dynamic link = shell.CreateShortcut(Path.Combine(menu, "Jarvis 0.1.0.lnk"));
+            dynamic link = shell.CreateShortcut(Path.Combine(menu, "Jarvis 0.1.1.lnk"));
             link.TargetPath = exe;
             link.WorkingDirectory = home;
             link.Save();

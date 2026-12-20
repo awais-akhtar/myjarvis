@@ -14,6 +14,8 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import NamedTuple
 
+from .skillpack import ACTIONS as SKILL_ACTIONS
+
 HISTORY = 20
 MAX_UNDO = 10
 SKIP = object()  # the call changes nothing, so there is nothing to undo
@@ -21,17 +23,27 @@ VOLUME_KEYS = {"volumeup", "volumedown", "volumemute"}
 REVERSIBLE_WINDOW_ACTIONS = {"minimize", "maximize", "restore"}
 # State-changing tools with no exact reverse. Remembered, so that an undo does not skip past them.
 IRREVERSIBLE = {
+    "office_table": "a Word table was added", "office_slide": "a presentation was edited",
+    "office_range": "a formula was inserted", "office_design": "Word styles were changed",
     "write_file": "a file was written", "file_task": "a file was changed", "save_document": "a file was saved",
     "save_page_text": "a file was saved", "make_pdf": "a file was made", "make_presentation": "a file was made",
     "make_document": "a file was made", "make_spreadsheet": "a file was made",
     "save_screenshot": "a picture was saved", "run_command": "a command was run", "power": "the power state changed",
     "lock_screen": "the screen was locked", "clipboard": "the clipboard was changed",
+    **dict.fromkeys(SKILL_ACTIONS, "that skill changed something"),
     "input_action": "text was typed or clicked", "press_key": "keys were pressed",
     "control_action": "a control was used",
     "office_add_slide": "the open Office file was edited", "office_restyle": "the open Office file was edited",
     "office_add_text": "the open Office file was edited", "office_set_cell": "the open Office file was edited",
     "office_total": "the open Office file was edited", "office_chart": "the open Office file was edited",
     "office_save": "an Office file was saved", "radio": "a wireless switch changed",
+    "office_format": "the open Office file was edited", "rename_selected": "a file was renamed",
+    "recycle_selected": "something went to the Recycle Bin; restore it from there",
+    "empty_recycle_bin": "the Recycle Bin was emptied", "sort_downloads": "Downloads was sorted; say 'undo the sort'",
+    "fill_form": "a form was filled in", "close_popup": "a pop-up was closed", "mouse": "the mouse was clicked",
+    "screen_click": "something was clicked", "locate_click": "something was clicked",
+    "point_at": "something was clicked", "drag_text": "something was dragged",
+    "click_number": "something was clicked",
 }
 SW_MAXIMIZE, SW_MINIMIZE = 3, 6
 
@@ -40,6 +52,21 @@ class Step(NamedTuple):
     label: str
     restore: Callable | None  # None means this change cannot be reversed
     reason: str = ""
+
+
+def _changes_nothing(name: str, args: dict) -> bool:
+    """Reading, pointing and previewing forms of tools that otherwise change something."""
+    if name == "office_slide":
+        return args.get("action") not in {"duplicate", "retitle", "move"}
+    if name == "office_range":
+        return not args.get("destination")
+    if name == "clipboard":
+        return args.get("action") == "read"
+    if name in {"sort_downloads", "fill_form"}:
+        return not args.get("confirm")
+    if name == "mouse":
+        return args.get("action") in {"position", "move"}
+    return name in {"point_at", "click_number"} and args.get("action") == "move"
 
 
 # ---- reading what is about to change ----------------------------------------------------------------------------
@@ -185,6 +212,13 @@ def _capture(name: str, args: dict):
         if args.get("action") == "focus":
             return SKIP
         return _window_states([args["handle"]]) if args.get("action") in REVERSIBLE_WINDOW_ACTIONS else None
+    if name == "window_state":
+        if args.get("action") == "focus":
+            return SKIP
+        if args.get("action") == "close":
+            return None
+        from . import window_voice
+        return _window_states([int(window_voice.find_window(args.get("name", ""))["handle"])])
     if name == "move_window_to_screen":
         return _window_states([args["handle"]])
     if name == "arrange_apps":
@@ -193,6 +227,8 @@ def _capture(name: str, args: dict):
 
 
 def _step(name: str, args: dict, state, result) -> Step:
+    if name == "window_state" and args.get("action") == "close":
+        return Step("closing that window", None, "a closed window cannot be reopened as it was")
     if state is None:
         return Step(name.replace("_", " "), None, "I could not read what it was before")
     if name in {"sound", "volume", "media_key"}:
@@ -206,7 +242,7 @@ def _step(name: str, args: dict, state, result) -> Step:
         return Step(f"the display mode ({state}, as far as I can tell)", lambda: _restore_display(state))
     if name == "new_folder":
         return _folder_step(state)
-    if name in {"window_action", "move_window_to_screen", "arrange_apps"}:
+    if name in {"window_action", "window_state", "move_window_to_screen", "arrange_apps"}:
         return Step("the window position" if len(state) == 1 else "the window positions",
                     lambda: _restore_windows(state))
     return Step(name, None, "it has no exact reverse")
@@ -235,6 +271,10 @@ class UndoLog:
     def before(self, name: str, args: dict):
         """Call just before a tool runs. Never raises: a state that cannot be read makes the change not undoable."""
         if name == "undo":
+            return
+        if _changes_nothing(name, args):
+            with self._lock:
+                self._pending = None
             return
         if name in IRREVERSIBLE:
             state = SKIP  # nothing to read; the step recorded afterwards is a marker

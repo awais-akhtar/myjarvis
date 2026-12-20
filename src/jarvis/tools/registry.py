@@ -18,6 +18,7 @@ from . import (
     research,
     screens,
     system,
+    window_voice,
 )
 from .actions import HostActions, routine_query
 from .base import Tool
@@ -35,6 +36,8 @@ STRING, INTEGER, BOOLEAN = "string", "integer", "boolean"
 
 
 def build(workspace, data_dir=None, stop=None, controls=None, local_vision=False, locate=None, describe=None):
+    from .pdf import edit
+
     files = system.Workspace(workspace)
     timers, watches, undo_log = TimerBoard(), WatchBoard(), UndoLog()
     macros, reader = MacroBoard(data_dir or workspace), FileReader(files)
@@ -59,6 +62,10 @@ def build(workspace, data_dir=None, stop=None, controls=None, local_vision=False
         "open_app": Tool(
             "Open an app by Start menu name, or notepad, calculator, explorer or vscode.",
             desktop.open_app, {"app": s}, ("app",), True),
+        "window_state": Tool(
+            "Minimize, maximize, restore, close, focus or snap a window by name; empty name is the one in front.",
+            window_voice.window_state, {"action": s, "name": s}, ("action",),
+            lambda args: args["action"] == "close"),
         "window_action": Tool(
             "Focus, minimize, maximize, restore or close a window by handle.", desktop.window_action,
             {"handle": i, "action": s}, ("handle", "action"),
@@ -88,6 +95,8 @@ def build(workspace, data_dir=None, stop=None, controls=None, local_vision=False
             "empty for the current position. For drag, to is where it ends.",
             mouse.mouse, {"action": s, "target": s, "to": s}, ("action",),
             lambda args: args.get("action") != "position"),
+        "app_shortcut": Tool("Use a foreground app shortcut. Choose from " + ", ".join(desktop.APP_SHORTCUTS),
+                             desktop.app_shortcut, {"command": s}, ("command",), True),
         "press_key": Tool(
             "Send a supported key or shortcut to an active window. Supported shortcuts include "
             "ctrl+a, ctrl+c, ctrl+v, ctrl+s, ctrl+z and ctrl+f.",
@@ -121,6 +130,12 @@ def build(workspace, data_dir=None, stop=None, controls=None, local_vision=False
             "Manage a workspace item without overwriting. action is folder, create (target is the text), "
             "append (target is a line), copy or move (target is the destination), or open in its default app.",
             files.file_task, {"action": s, "path": s, "target": s}, ("action", "path"), True),
+        "office_pdf": Tool("Export the active Word, Excel or PowerPoint file as a new workspace PDF.",
+                           partial(office_edit.export_pdf, files), {"app": s, "path": s}, ("app", "path"), True),
+        "edit_pdf": Tool("Create a new workspace PDF. Merge with other, extract, remove, stamp text or rotate "
+                         "pages clockwise. Page numbers start at 1.", partial(edit, files),
+                         {"source": s, "path": s, "action": s, "first": i, "last": i, "other": s, "text": s},
+                         ("source", "path", "action"), True),
         "make_pdf": Tool(
             "Create a new .pdf in the workspace from exactly one of text, source (a .txt or .md file) or url.",
             host.make_pdf, {"path": s, "text": s, "source": s, "url": s}, ("path",), True),
@@ -145,14 +160,32 @@ def build(workspace, data_dir=None, stop=None, controls=None, local_vision=False
                                office_edit.restyle, {"style": s}, ("style",), True),
         "office_add_text": Tool("Add a heading or paragraph to the end of the open Word document.",
                                 office_edit.add_text, {"text": s, "heading": BOOLEAN}, ("text",), True),
-        "office_format": Tool("Make the selected text or cells bold, italic or underline.",
-                              office_edit.format_selection, {"effect": s}, ("effect",), True),
+        "office_format": Tool("Format a selection with bold, italic, underline or size in points.",
+                              office_edit.format_selection, {"effect": s, "size": i}, ("effect",), True),
+        "office_range": Tool("Excel range from start to end (A1 notation). Select or calculate sum, average, "
+                             "count, minimum or maximum. Only supply a destination to insert a requested formula.",
+                             office_edit.excel_range, {"operation": s, "start": s, "end": s, "destination": s},
+                             ("operation", "start", "end"), True),
+        "office_find": Tool("Select the first literal phrase in Word.", office_edit.word_find,
+                            {"text": s}, ("text",), True),
+        "office_sheet": Tool("List Excel sheets or activate one by exact name.", office_edit.worksheet,
+                             {"name": s}, (), True),
+        "office_counts": Tool("Count words and pages in the open Word document.", office_edit.word_counts, {}),
+        "office_table": Tool("Append a blank table to the open Word document.", office_edit.word_table,
+                             {"rows": i, "columns": i}, ("rows", "columns"), True),
+        "office_design": Tool("Apply named Word styles to the open document.", office_edit.design_word,
+                              {"style": s}, ("style",), True),
+        "office_slide": Tool("Show, read, retitle, move to position or duplicate a PowerPoint slide by number.",
+                             office_edit.slide_action, {"action": s, "number": i, "title": s, "position": i},
+                             ("action", "number"), True),
         "office_set_cell": Tool("Put a number or text in a cell of the open sheet.",
                                 office_edit.set_cell, {"cell": s, "value": s}, ("cell", "value"), True),
         "office_total": Tool("Total a column of the open sheet.",
                              office_edit.total_column, {"column": s}, ("column",), True),
         "office_cite": Tool("List the sources of the open presentation's pictures.", office_edit.cite_pictures, {}),
-        "office_chart": Tool("Add a column chart of the open sheet's table.", office_edit.add_chart, {},
+        "office_chart": Tool("Excel table or column, line, bar, pie, area or scatter chart. Source is selection, "
+                             "A1:B5 range or empty for used cells.", office_edit.add_chart,
+                             {"source": s, "kind": s, "title": s},
                              approval=True),
         "office_slideshow": Tool("Start the open presentation's slideshow.", office_edit.start_slideshow, {},
                                  approval=True),

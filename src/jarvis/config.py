@@ -1,10 +1,12 @@
 """Runtime configuration and installed asset locations."""
+import contextlib
 import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
+FROZEN = bool(getattr(sys, "frozen", False))  # the packaged Jarvis.exe
+ROOT = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parents[2]
 QWEN_MODEL = ROOT / "models/qwen3-vl-2b/Qwen3VL-2B-Instruct-Q4_K_M.gguf"
 QWEN_PROJECTOR = ROOT / "models/qwen3-vl-2b/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf"
 LLAMA_SERVER = ROOT / ".runtime/llama-cpp/llama-server.exe"
@@ -32,7 +34,7 @@ def ollama_has(model: str, url: str = PROVIDER_DEFAULTS["ollama"][1]) -> bool:
     import json
     import urllib.request
     try:
-        with urllib.request.urlopen(url.rstrip("/") + "/api/tags", timeout=0.7) as response:  # noqa: S310 - local URL
+        with urllib.request.urlopen(url.rstrip("/").removesuffix("/v1") + "/api/tags", timeout=0.7) as response:  # noqa: S310 - local URL
             names = [item.get("name", "") for item in json.load(response).get("models", [])]
     except (OSError, ValueError):
         return False
@@ -41,17 +43,36 @@ def ollama_has(model: str, url: str = PROVIDER_DEFAULTS["ollama"][1]) -> bool:
 
 def default_provider() -> str:
     """The cheapest capable local brain: phi4-mini through Ollama if present, else Qwen, else a direct GGUF."""
+    if (_data_dir() / "prefer-qwen").is_file() and vision_assets_available():
+        return "qwen"
     if ollama_has(PROVIDER_DEFAULTS["ollama"][0], os.getenv("JARVIS_BASE_URL", PROVIDER_DEFAULTS["ollama"][1])):
         return "ollama"
     return "qwen" if vision_assets_available() else "llama"
 
 
 def _data_dir() -> Path:
-    return Path(os.getenv("JARVIS_DATA_DIR", str(Path.cwd() / ".jarvis"))).resolve()
+    if configured := os.getenv("JARVIS_DATA_DIR"):
+        return Path(configured).resolve()
+    if not FROZEN:
+        return (Path.cwd() / ".jarvis").resolve()
+    # The installed app can be started from any folder. Data already kept beside it stays in use.
+    beside = ROOT / ".jarvis"
+    if beside.is_dir():
+        return beside
+    return Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData/Local").resolve() / "MyJarvis/data"
 
 
 def _workspace() -> Path:
-    return Path(os.getenv("JARVIS_WORKSPACE", str(Path.cwd()))).resolve()
+    if configured := os.getenv("JARVIS_WORKSPACE"):
+        return Path(configured).resolve()
+    if not FROZEN:
+        return Path.cwd().resolve()
+    # Never the program folder or whatever folder a shortcut happened to start in.
+    documents = Path.home() / "Documents"
+    folder = (documents if documents.is_dir() else Path.home()) / "Jarvis"
+    with contextlib.suppress(OSError):
+        folder.mkdir(exist_ok=True)
+    return folder.resolve()
 
 
 def _escalation(steps: int) -> "Settings | None":

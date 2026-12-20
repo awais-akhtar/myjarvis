@@ -48,9 +48,9 @@ def glide(x: int, y: int, ripple: bool = True):
 
 def show_ripple(x: int, y: int):
     """Start the ripple process and carry on; it removes itself after about half a second."""
-    if getattr(sys, "frozen", False):
-        return  # a packaged build has no separate interpreter to run the ripple in
+    # The packaged program has no separate interpreter, so it is started again with a switch of its own.
+    entry = ["--ripple"] if getattr(sys, "frozen", False) else ["-m", "jarvis.tools.ripple"]
     with contextlib.suppress(OSError):
-        subprocess.Popen([sys.executable, "-m", "jarvis.tools.ripple", str(int(x)), str(int(y))],
+        subprocess.Popen([sys.executable, *entry, str(int(x)), str(int(y))],
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

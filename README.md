@@ -1,142 +1,191 @@
 # Jarvis
 
-[**Download Jarvis v0.1.0 for Windows x64**](https://github.com/awais-akhtar/myjarvis/releases/download/v0.1.0/Jarvis-Setup-0.1.0-x64.exe) · [Release notes and checksums](https://github.com/awais-akhtar/myjarvis/releases/tag/v0.1.0)
+Jarvis is a local-first voice and text assistant for Windows. It combines command rules, language models and observations of the window in use, and it acts on that window through the pointer, the keyboard and Windows interfaces. The author's central research question is how often a request produces the intended change in the application: an accurate transcript, a plausible plan and a successful click are separate pieces of evidence.
+
+The strongest recorded results concern specific tasks with independently observable outcomes, such as reading text back from a saved Word document. Performance on unfamiliar applications and live speech varies with the interface, microphone and model. See [Limitations](#limitations).
 
 [![Jarvis moves the pointer to Reports, selects Weekly and exports seven rows from a sample Windows dashboard](docs/media/jarvis-demo.gif)](docs/media/jarvis-demo.mp4)
 
-[Watch the 8.8-second video](docs/media/jarvis-demo.mp4) · [Read the demonstration protocol](docs/live-results.md#dashboard-demonstration)
-
-In this scripted Windows trial, Jarvis located three visible labels and clicked them in sequence. The exported CSV contained all seven expected rows, totaling 333 visits. The animation reconstructs the run from measured pointer positions and dashboard events.
-
-## Research scope
-
-Jarvis is a Windows desktop assistant that accepts speech and text. It combines command rules, language models and observations of the active window. The central research question is how often a request produces the intended change in the application. An accurate transcript, a plausible plan and a successful mouse click each provide different evidence.
-
-The strongest recorded results concern specific tasks with independently observable outcomes. Examples include reading text back from a saved Word document and confirming the active Explorer folder after navigation. Performance on unfamiliar applications and live speech varies with the interface, microphone and model.
+The animation reconstructs one scripted trial on a sample dashboard; the [demonstration protocol](docs/live-results.md#dashboard-demonstration) states what it did and did not test.
 
 | Document | Scope |
 | --- | --- |
-| [Architecture](docs/architecture.md) | Request routing, screen observations, execution policy and data handling |
+| [Architecture](docs/architecture.md) | Request routing, screen observation, execution policy and data handling |
 | [Evaluation record](docs/live-results.md) | Test conditions, measurements, failures and reproduction commands |
 | [Research plan](docs/roadmap.md) | Open questions, experimental design and acceptance criteria |
 
-## Installation and first run
+## Installation
 
-Run **Jarvis-Setup-0.1.0-x64.exe** and choose **Install and launch**. The unsigned installer downloads approximately 2.26 GB of application and model files, verifies their SHA-256 hashes and creates a Start menu entry. Allow 6 GB of free space. No separate Python or Ollama installation is required. For offline setup, place both release ZIP files beside the installer without extracting them.
+[Download Jarvis 0.1.1 for Windows x64](https://github.com/awais-akhtar/myjarvis/releases/download/v0.1.1/Jarvis-Setup-0.1.1-x64.exe) or [view the release files](https://github.com/awais-akhtar/myjarvis/releases/tag/v0.1.1).
 
-The application opens the conversation and settings window with the microphone off. Use **Start conversation** to talk, **Stop** to end listening, **Hide to orb** to keep the assistant in the background, or **Exit Jarvis** to close it. The orb menu restores the window. The installed folder is `%LOCALAPPDATA%\Programs\MyJarvis\0.1.0`. Preserve the workspace and local data before removing the folder and its Start menu shortcut.
+### With the installer (Windows x64)
 
-### Building from source
+1. Download and run `Jarvis-Setup-0.1.1-x64.exe`. For offline installation, place `Jarvis-App.zip` and `Jarvis-Vision.zip` from the same release beside the installer without extracting them.
+2. Run the setup program and choose **Install and launch**. It is unsigned, so Windows may warn before running it.
+3. Setup verifies the SHA-256 hash of each archive, extracts both to `%LOCALAPPDATA%\Programs\MyJarvis\0.1.1`, creates the Start menu entry **Jarvis 0.1.1** and starts the application.
 
-The [package manifest](pyproject.toml) specifies Python 3.11 or later. Desktop operation requires an interactive Windows session. The installer creates a project-local virtual environment and installs the Windows, voice, browser and local inference dependencies. Model weights require separate downloads.
+Allow 6 GB of free space. The archives contain the application, Whisper speech recognition and the Qwen3-VL-2B model, so Python and Ollama are not required. If an archive is missing from the folder, setup tries to download it from the v0.1.1 release.
 
-Run the following commands in PowerShell from the repository root for a local Qwen and Whisper configuration.
+The installed application keeps its data in `%LOCALAPPDATA%\MyJarvis\data` and uses `Documents\Jarvis` as its workspace. Setup does not copy data from an earlier installation. If the 0.1.1 folder already holds `Jarvis.exe`, setup only recreates the shortcut and starts it. There is no uninstaller: remove the program folder and the shortcut, and keep or delete the data folder separately.
+
+The installer's self-check has passed. A real installation from it has not been tried.
+
+### From source
+
+Python 3.11 or later and an interactive Windows session are required. In PowerShell, from the repository root:
 
 ```powershell
 .\scripts\Install-Jarvis.ps1
 .\.venv\Scripts\python.exe scripts/download_whisper.py
 .\.venv\Scripts\python.exe scripts/download_vision.py
-$env:JARVIS_PROVIDER = "qwen"
 .\.venv\Scripts\python.exe -m jarvis --check
 .\scripts\Start-Jarvis.ps1
 ```
 
-The vision download verifies the model and projector checksums. It places the assets under `models/qwen3-vl-2b` and the Windows runtime under `.runtime/llama-cpp`. Whisper uses `models/whisper-small-en`. Model assets are excluded from version control.
+The first script creates a project-local virtual environment with the Windows, voice, browser and local-inference dependencies. The two download scripts fetch model weights and the llama.cpp runtime into `models` and `.runtime`; the vision download verifies checksums. The command-line entry point is `.\.venv\Scripts\jarvis.exe`. Browser automation uses Microsoft Edge when available; otherwise run `.\.venv\Scripts\python.exe -m playwright install chromium`.
 
-Use the text field in the main window to test `list windows` before enabling microphone input. The command-line entry point is `.\.venv\Scripts\jarvis.exe`.
+`.\scripts\Set-JarvisAutostart.ps1 -Enable` (or `-Disable`) manages a sign-in shortcut for a source installation. To build the distribution, install PyInstaller in the environment, then run `.\scripts\Build-Jarvis.ps1 -IncludeModels -OutputDirectory dist\v0.1.1`, `.\.venv\Scripts\python.exe scripts\package_windows.py dist\v0.1.1` and `.\scripts\Build-Setup.ps1`. The packaging step also expects licence texts in `dist\v0.1.1\notices`.
 
-Browser automation uses Microsoft Edge when available. If a Chromium installation is required, run `.\.venv\Scripts\python.exe -m playwright install chromium`. Workflows that manipulate open Office documents depend on the installed desktop applications and their current dialog state.
+## First use
 
-## Voice operation
+The application opens with the microphone off. Type `list windows` in the text field and press Enter to confirm that it responds, then select a listening mode.
 
-| Mode | How to start | Listening behavior |
+| Mode | How to start | Behavior |
 | --- | --- | --- |
-| Conversation | Select **Start conversation** or click the idle orb | Accepts successive commands and conversation until stopped, with no repeated spoken prompt |
-| One voice command | Choose **One voice command** | Waits for one utterance and returns to standby after processing |
-| Hands-free commands | Choose **Hands-free commands** | Filters for recognized instructions, known macros and direct address |
-| Microphone test | Choose **Test microphone** | Records an eight-second sample, reports its path and plays it back |
+| Conversation | **Start conversation**, or click the idle orb | Accepts successive orders and talk until stopped |
+| One voice command | **One voice command** | Takes one utterance, then returns to standby |
+| Hands-free commands | **Hands-free commands** | Acts only on recognized instructions, macros and speech that addresses Jarvis |
+| Microphone test | **Test microphone** | Records eight seconds, reports the file path and plays it back |
 
-**Listening** indicates an active input stream. **Hearing you** indicates detected speech. **Transcribing** indicates local Whisper processing. The **Pause before reply** setting controls how long a pause ends a turn. Choose **Quick**, **Natural** or **Relaxed** before starting. The safety limit for uninterrupted audio is approximately 30 seconds. During replies Jarvis monitors for stop where supported. Wait for Listening before giving the next request.
+Wait for **Listening** before speaking. **Hearing you** indicates detected speech and **Transcribing** indicates local Whisper processing (English). **Pause before reply** (Quick, Natural, Relaxed) sets how long a silence ends a turn; set it before starting. One uninterrupted utterance is limited to about 30 seconds. No mode identifies the speaker.
 
-All three voice modes process recognized speech without a transcript dialog by default. Saying “Jarvis” alone waits for the next phrase. Enable **Review voice transcripts** to review requests before dispatch. Permitted routine operations can bypass transcript review. Tool approvals apply separately. No speech filter authenticates a speaker.
+**Hide to orb** keeps Jarvis in the background; the orb and tray menus restore the window. Right-drag moves the orb.
 
-### A navigation trial
+### Stopping
 
-1. Enable **Allow routine controls** if the trial should proceed without confirmation for supported navigation commands.
-2. Click the idle orb. Wait for **Listening** and say “Open my computer.”
-3. On successive turns, say “Go to C drive” and “Go back.” Check the Explorer address after each action.
-4. Say “Stop.” Check for **Voice stop** and compare the last recognized command with the spoken phrase.
-
-| Control | Expected effect |
+| Control | Effect |
 | --- | --- |
-| “Stop”, “Stop listening” or “That’s all” | Ends a listening session. The orb remains available |
-| “Exit Jarvis” or “Quit Jarvis” | Closes the application when recognized as a command during a listening turn |
-| Click during microphone capture or transcription | Requests cancellation |
-| Click during task execution | Toggles pause at execution checkpoints |
-| **Ctrl+S** or **Stop task / listening** | Requests cancellation independently of speech recognition |
-| **Exit Jarvis** in the orb or tray menu | Closes the application without a voice command |
-| Right-drag the orb | Repositions the overlay |
+| "Stop", "stop listening", "that's all" | Ends the listening session |
+| "Exit Jarvis", "quit Jarvis" | Closes the application |
+| **Stop** button, or **Ctrl+S** | Cancels listening or the running task without speech recognition |
+| Click the orb during a task | Pauses or resumes at the next checkpoint |
+| **Exit Jarvis** button or menu item | Closes the application |
 
-The global **Ctrl+S** binding can intercept Save in other applications. The main window reports whether registration succeeded. An operating-system call already in progress may delay cancellation. A spoken reply containing the word “stop” suppresses the interruption listener to avoid self-triggering. Use the menu or hotkey during such replies.
+**Ctrl+S** is registered globally, so it can intercept Save in other programs while Jarvis runs; the main window reports whether registration succeeded. A Windows call already in progress may delay cancellation, and completed actions are not reversed. A spoken reply that contains the word "stop" suspends voice interruption for that reply.
 
-## Command reference
+## Giving orders
 
-Examples describe supported request forms. Their outcomes depend on the active application, available controls and approval settings.
+Typed and spoken orders follow the same rules. Orders act on the window in use.
 
-| Task | Example requests | Interpretation |
-| --- | --- | --- |
-| Explorer | “Open folder Projects”, “Open this one”, “Go up”, “New folder called Trip” | Uses the current folder or selection. An unclear selection can prompt for numbered targets |
-| Visible controls | “Show numbers”, “Open number three”, “Click the word Export”, “Hover over File” | Resolves a numbered control or visible text. Labels expire and may change after navigation |
-| Reading | “Read my screen”, “Is there an error?”, “What do you see?” | Requests OCR text, rule-based interpretation or a visual description, respectively |
-| Scrolling and observation | “Scroll left a little”, “Scroll down until you see Contact us”, “Tell me when Download complete appears”, “Stop watching” | Searches the current view or starts a background watch |
-| Windows | “Open Chrome”, “Click Save in Notepad”, “Put Notepad and Paint side by side”, “Save this layout as work”, “Restore layout work” | Uses window titles and exposed controls. Layout restoration skips closed windows |
-| Editing and pointer input | “Type hello”, “Select all”, “Press Enter”, “Move the mouse left 200”, “Double click it” | Acts on the focused control or pointer location |
-| Browser | “Open Netflix”, “Search YouTube for lofi music”, “Go to tab 3”, “Refresh” | May use the personal browser. Isolated browser workflows have separate state |
-| Workspace | “Create a folder called invoices”, “Copy todo.txt to invoices”, “Convert list.txt to PDF” | Applies the workspace boundary to file and PDF tools |
-| Explorer files | “Copy the file path”, “Rename this file to report”, “Open the latest download”, “Sort my downloads by type” | Uses the selected item or Downloads directory. Sorting provides a preview |
-| Documents | “Summarise report.docx”, “What’s in cell B7 of budget.xlsx?”, “Find invoice in notes.docx” | Reads supported Word, Excel, PowerPoint, text and CSV content |
-| Composition | “Make a 6 slide forest presentation about water”, “Write a report about saving energy”, “Total column B” | Creates a document or edits an open Office file. Generated material requires review |
-| Research | “Research solar panels”, “Make a 6 slide presentation about tea with sources”, “Cite the pictures” | Retrieves reference material or image credits. Source relevance varies |
-| Device settings | “Set volume to 50”, “Next song”, “Turn on dark mode”, “How many screens do I have?” | Depends on hardware, drivers and Windows permissions |
-| Local utilities | “Convert 5 km to miles”, “What is 15 percent of 240?”, “Read my notes”, “What’s on my clipboard?” | Uses conversion, arithmetic, workspace or clipboard tools |
-| Online utilities | “What’s the weather in London?”, “Define serendipity” | Contacts an external service |
-| Macros | “Start recording”, “Stop recording and call it morning setup”, “Run morning setup” | Records supported Jarvis actions for replay. Each replayed action retains its approval policy |
-| Recovery | “Undo that”, “Undo the last 3 things”, “Undo the sort” | Reverses supported changes where prior state is available. Permanent deletion cannot be undone |
-| Personal information | “Remember that I prefer tea”, “What do you remember?”, “Forget that I prefer tea” | Stores and retrieves explicit facts. **Review memories** supports inspection and removal |
-| Time management | “Remind me to stretch in 10 minutes”, “List reminders”, “Morning briefing”, “Focus mode for 25 minutes” | Uses local reminders, timers and preferences. Delivery requires a running session |
+### Step by step
 
-Document templates also cover meeting notes, checklists, invoices, agendas, structured data, email drafts and project plans. [Workflow definitions](src/jarvis/agent/workflows.py) and [templates](src/jarvis/agent/templates.py) specify the available forms. Generated presentations and reports may include external material. Review citations, image relevance and licensing before distribution.
+1. Say "open notepad".
+2. Say "write a first line saying hello".
+3. Say "give two line space", then "write a paragraph about teamwork".
+4. Say "save it".
 
-## Model selection
+Each order may rely on the one before. Typing and clicking orders ask for approval unless **Allow routine controls** is on (see [Approvals](#approvals)). Other follow-ups:
 
-An explicit `JARVIS_PROVIDER` takes precedence. Otherwise the application checks for the configured default Phi model in Ollama, then installed local Qwen vision assets, then direct GGUF inference. The final option requires accessible model weights.
+| Purpose | Examples |
+| --- | --- |
+| Writing | "give a tab", "delete that" |
+| Scrolling | "scroll down", "just a little bit", "more", "up a bit" |
+| Choosing | "select profile Sam", "go in movies tab", "select the movie genre horror", "the second one", "the right side one", "no, the other one", "this one" |
+| Switching | "open our notepad", "open my netflix tab", "type netflix url", "search it" |
+
+### Chains, counts and waits
+
+Several orders can be given in one sentence:
+
+- "open notepad and write hello, then save it" runs three orders in sequence.
+- "open notepad, write a first line saying hello, then give a tab".
+- "scroll down three times" and "press enter twice" repeat an order.
+- "wait two seconds" pauses; "scroll down twice, wait two seconds, then scroll up" combines both.
+- "do that again" repeats the last order that did something.
+
+A sentence is divided only where each piece is an order. Words being dictated stay whole, so "write salt and pepper" types all of it. After dictated words, a bare "and" or comma separates only a saving, new-line, blank-line or tab order; say "then" before any other order. A chain holds at most 12 orders and 24 steps, a count at most 10, and a wait at most 60 seconds. A chain stops at the first failed or unclear step and reports where. "Do that again" declines to repeat an order that can delete, close or send something.
+
+### Orders no rule covers
+
+An order that no rule matches may be put to the configured model with the window title, the clickable items and the last few orders. The model chooses from a short list of actions (click a listed item, type, press one of a fixed set of keys, scroll, open a program, switch window, ask, or do nothing). It can be wrong. "show numbers" followed by "open number 3" is the more exact way to choose. Controls that pay, agree to terms or sign in are left to the person.
+
+## Approvals
+
+Jarvis asks before actions that change something. Two settings, both off at every first start, reduce the prompts.
+
+| Setting | Effect |
+| --- | --- |
+| **Allow routine controls** | Supported navigation and read-only orders, typing and clicking proceed without a prompt. Sensitive actions still ask |
+| **Allow everything, never ask** | After one confirmation, removes all prompts and transcript reviews, including those for deleting, sending, shutting down and running commands. It is never saved: it ends when Jarvis closes. Sending a request to the optional larger model still asks |
+
+The second setting is risky: a misheard word, or text on a web page read by a model, could trigger an action. Spoken permission rules such as "never touch Banking" or "disable power controls" still block actions while it is on, but "set permissions to ask everything" does not restore prompts.
+
+**Review voice transcripts** shows each request before it is carried out. It is separate from action approval. Protected Windows screens and password prompts require the person.
+
+## What can be asked
+
+These are examples of supported forms. Results depend on the application, its accessible controls and the approval settings.
+
+| Area | Examples |
+| --- | --- |
+| Explorer | "open folder Projects", "open this one", "go up", "go back", "new folder called Trip", "open my computer", "go to C drive" |
+| Controls and pointer | "show numbers", "click the word Export", "hover over File", "click Save in Notepad", "move the mouse left 200", "double click it" |
+| Reading the screen | "read my screen", "is there an error", "what do you see" |
+| Watching | "scroll down until you see Contact us", "tell me when Download complete appears", "stop watching" |
+| Windows | "open chrome", "put notepad and paint side by side", "save this layout as work", "restore layout work" |
+| Browser | "open netflix", "search youtube for lofi music", "go to tab 3", "refresh", "open example.com in the test browser", "read this page" |
+| Files | "create a folder called invoices", "copy todo.txt to invoices", "convert list.txt to PDF", "rename this file to report", "open the latest download", "sort my downloads by type", "find large files", "find duplicate files in my pictures", "back up my documents folder" |
+| Documents and Office | "summarise report.docx", "what's in cell B7 of budget.xlsx", "find invoice in notes.docx", "make a 6 slide presentation about tea with sources", "write a report about saving energy", "total column B" |
+| Search | "index my documents", "search my documents for budget", "research solar panels" |
+| Planning | "add a task buy milk due Friday", "what's on tomorrow", "draft an email to sam@example.com about lunch", "remind me to stretch in 10 minutes", "list reminders", "morning briefing", "focus mode for 25 minutes" |
+| Device and system | "set volume to 50", "next song", "turn on dark mode", "how many monitors do I have", "battery report", "what is slowing my computer", "ping test", "turn on the magnifier" |
+| Utilities | "convert 5 km to miles", "what is 15 percent of 240", "what time is it in Tokyo", "generate a password", "define serendipity", "start the stopwatch", "add expense 500 for food", "add milk to my shopping list" |
+| Recordings and recovery | "start recording", "stop recording and call it morning setup", "run morning setup", "undo that", "undo the last 3 things", "undo the sort" |
+| Memory and history | "remember that I prefer tea", "what do you remember", "forget that I prefer tea", "start remembering my screen", "what did I copy earlier", "what did you do today" |
+| Other | "start dictation", "are you working", "list my plugins", "turn on the living room light" |
+
+Notes on the table. Email is only drafted. Plug-in (MCP) servers and Home Assistant need `mcp_servers.json` and `home_assistant.json`. Recordings replay with the usual approvals. Undo covers only changes whose prior state was kept; permanent deletion cannot be undone. Generated documents and research need review for accuracy, citations and image licences. Reminders are delivered only while Jarvis runs.
+
+## Models
+
+`JARVIS_PROVIDER` selects the provider. Without it, Jarvis uses `phi4-mini` through Ollama if a running Ollama holds it, otherwise the local Qwen files if present, otherwise a direct GGUF model.
 
 | Provider | Configuration |
 | --- | --- |
-| `qwen` | Local Qwen3-VL-2B with the managed llama.cpp runtime |
-| `llama` | Direct GGUF inference. Set `JARVIS_GGUF_PATH` for a specific file and optionally `JARVIS_GPU_LAYERS` for a compatible build |
-| `ollama` | Set `JARVIS_MODEL` and optionally `JARVIS_BASE_URL` |
-| `openai`, `anthropic` | Set `JARVIS_MODEL` and `JARVIS_API_KEY` for the selected service |
-| `compatible` | Set `JARVIS_BASE_URL`, `JARVIS_MODEL` and any key required by the endpoint |
+| `qwen` | Local Qwen3-VL-2B with the managed llama.cpp runtime (included in the installer) |
+| `llama` | Direct GGUF inference; `JARVIS_GGUF_PATH` names the file, `JARVIS_GPU_LAYERS` applies to compatible builds |
+| `ollama` | `JARVIS_MODEL`, optionally `JARVIS_BASE_URL` |
+| `openai`, `anthropic` | `JARVIS_MODEL` and `JARVIS_API_KEY` |
+| `compatible` | `JARVIS_BASE_URL`, `JARVIS_MODEL` and any key the endpoint requires |
 
-For example, direct Phi inference can use an existing GGUF file. Replace the example path with the installed file.
+An optional second model is set with `JARVIS_ESCALATION_PROVIDER`, `_MODEL`, `_BASE_URL` and `_API_KEY`. It is asked only after the first fails and the person approves. `JARVIS_PLANNING=0` disables optional planning, and `JARVIS_MAX_STEPS` (default 12) bounds the model's tool loop.
 
-```powershell
-$env:JARVIS_PROVIDER = "llama"
-$env:JARVIS_GGUF_PATH = "D:\models\phi.gguf"
-.\scripts\Start-Jarvis.ps1
-```
+## Privacy and data
 
-The optional secondary model uses `JARVIS_ESCALATION_PROVIDER`, `JARVIS_ESCALATION_MODEL`, `JARVIS_ESCALATION_BASE_URL` and `JARVIS_ESCALATION_API_KEY`. Escalation requests require approval. A remote primary provider can receive conversation context, saved facts and tool results during ordinary operation.
+- Speech is recognized on the PC. The microphone test is the only feature described here that writes a recording.
+- With a local provider, model processing stays on the PC. A remote provider receives the request, saved facts, tool results and screen observations, including window titles and item names.
+- Weather, definitions, research, image retrieval, browser orders, plug-ins and Home Assistant use the network with any provider.
+- Saved facts, reminders, preferences, audit outcomes and similar records are stored in the data folder: `%LOCALAPPDATA%\MyJarvis\data` for the installed application, `.jarvis` under the working directory from source, or `JARVIS_DATA_DIR`.
+- Screen memory and clipboard history are off until requested. Screen memory keeps text for seven days, not pictures or passwords.
+- `JARVIS_WORKSPACE` bounds the workspace file tools only. Explorer, browser, clipboard and system tools can act outside it.
 
-## Operational boundaries
+The [architecture document](docs/architecture.md) gives details.
 
-**Allow routine controls** permits specified navigation, inspection and read-only queries. It does not authorize arbitrary scripts. Transcript review and tool approval occur at different stages. A reviewed transcript can still produce an approval dialog. Protected Windows desktops and credential prompts require direct user interaction.
+## Words that are not carried out
 
-`JARVIS_WORKSPACE` sets the root for workspace tools. Explorer, clipboard, browser and system tools can act outside that directory. `JARVIS_DATA_DIR` defaults to `.jarvis` under the working directory. The [architecture document](docs/architecture.md) describes data retention, provider access and cancellation.
+An order taken back ("don't close it", "never mind") is acknowledged and nothing is done. Jarvis declines spoken orders to wipe files or drives, and leaves paying, buying, accepting terms and signing in to the person. These are word patterns and cover common wordings only.
 
-## Deployment and attribution
+## Limitations
 
-The optional sign-in shortcut is managed by `.\scripts\Set-JarvisAutostart.ps1 -Enable` and `-Disable`. The portable build requires PyInstaller in the project environment. `.\scripts\Build-Jarvis.ps1` rebuilds `dist\Jarvis`. The `-IncludeModels` switch copies local model assets into the distribution. Preserve any user data in the output directory before rebuilding.
+- Speech accuracy has been measured on small samples. Recognition of the current ordering phrases was tested with a synthetic voice, not the author's.
+- The follow-up figures in the [evaluation record](docs/live-results.md#step-by-step-orders-19-december-2026) were measured with `phi4-mini`. Follow-up quality with the Qwen model that the installer supplies has not been measured.
+- After one title is opened, "the second one" may select a menu button.
+- Loose requests such as "I want something scary" can receive an unhelpful chat reply.
+- "delete that" cannot detect that the cursor has moved since the text was typed.
+- Some applications expose no control names; reading and clicking then depend on screen text or a model estimate, either of which can be wrong.
+- Office automation was tested with one unactivated Office 2016 installation.
+- The installer is unsigned, has no uninstaller and has not been tried as a real installation.
 
-Jarvis incorporates code adapted from OpenAgent for browser automation, network and process policy, Windows job objects, redaction, notifications and model-name normalization. The [OpenAgent license](OPENAGENT-LICENSE.txt) accompanies the source. Model weights and third-party assets have separate redistribution terms.
+## Attribution
+
+Jarvis incorporates code adapted from OpenAgent for browser automation, network and process policy, Windows job objects, redaction, notifications and model-name normalization. The [OpenAgent license](OPENAGENT-LICENSE.txt) accompanies the source. Model weights and third-party assets have their own redistribution terms.

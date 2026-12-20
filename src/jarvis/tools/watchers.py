@@ -76,6 +76,8 @@ class WatchBoard:
 
     def _act(self, number: int, entry: dict):
         self._finish(number)
+        if entry["cancel"].is_set():  # "stop watching" arrived while the screen was being read
+            return
         if entry["action"] == "click":
             try:
                 desktop.window_action(entry["handle"], "focus")  # the watched window, wherever the user has gone

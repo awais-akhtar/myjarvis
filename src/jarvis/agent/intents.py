@@ -2,7 +2,7 @@
 import re
 
 # Tools that change state; a verified call to one counts as a completed action.
-ACTION_TOOLS = {"open_app", "window_action", "control_action", "input_action", "press_key",
+ACTION_TOOLS = {"window_state", "open_app", "window_action", "control_action", "input_action", "press_key",
                 "screen_click", "locate_click", "open_settings", "write_file", "volume",
                 "media_key", "browse", "run_command", "save_document", "save_page_text",
                 "file_task", "make_pdf", "open_url", "save_screenshot", "lock_screen",
@@ -15,7 +15,9 @@ ACTION_TOOLS = {"open_app", "window_action", "control_action", "input_action", "
                 "empty_recycle_bin", "show_desktop", "switch_window", "focus_start", "scroll_until",
                 "click_number", "make_presentation", "make_document",
                 "make_spreadsheet", "office_add_slide", "office_restyle", "office_add_text", "office_format",
-                "office_set_cell", "office_total", "office_chart", "office_slideshow", "office_save"}
+                "office_set_cell", "office_total", "office_chart", "office_slideshow", "office_save",
+                "office_sheet", "office_range", "office_slide", "office_table", "office_find", "app_shortcut",
+                "office_design", "edit_pdf", "office_pdf"}
 
 # The tools that can carry out each requested verb. A verb is satisfied only by one of its own tools, so a
 # model that calls open_app when asked to type earns no credit for typing.
@@ -42,9 +44,10 @@ VERB_TOOLS = {
     "paste": {"press_key"},
 }
 _VERBS = "(?:" + "|".join(VERB_TOOLS) + ")"
-_QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
+_QUOTED = re.compile(r"(?<!\w)'[^']*'(?!\w)|\"[^\"]*\"")  # an apostrophe inside a word is no quote
 _QUESTION = re.compile(r"\s*(how|what|why|when|can you explain|explain)\b", re.I)
-_NEXT = rf"(?:{_VERBS}|go (?:on|to|into|back|up)|back|new folder|double click|right click|search|show numbers)"
+_NEXT = (rf"(?:{_VERBS}|copy|cut|undo|redo|go (?:on|to|into|back|up)|back|new folder|"
+         r"double click|right click|search|show numbers)")
 _SEPARATOR = re.compile(
     rf"(?:[,\.]\s*(?:(?:and )?then |and )?|\s+(?:and then|then|and)\s+)(?:ok(?:ay)?[, ]+)?(?={_NEXT}\b)", re.I)
 MAX_ACTIONS = 8

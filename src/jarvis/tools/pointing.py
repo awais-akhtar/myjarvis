@@ -92,19 +92,25 @@ def _controls(handle: int) -> list[tuple[int, int, str]]:
 
 def show_numbers(handle: int = 0):
     """Label everything clickable in the window with a number that can then be spoken."""
-    global _label_window, _label_deadline
     handle = handle or desktop.target_window().get("handle", 0)
-    _numbered[:] = _controls(handle) if handle else []
-    if not _numbered:
+    found = _controls(handle) if handle else []
+    if not found:
         raise ValueError("I found nothing clickable to number there")
+    label(found, handle)
+    return {"count": len(found), "say": f"Numbered {len(found)} things. Say 'click number' and the number.",
+            "verified": True}
+
+
+def label(found: list[tuple[int, int, str]], handle: int):
+    """Draw 1, 2, 3 over the given (x, y, name) spots and remember them, so a number chooses one."""
+    global _label_window, _label_deadline
+    _numbered[:] = found[:MAX_LABELS]
     spots = [f"{x},{y}" for x, y, _ in _numbered]
     _label_window = handle
     _label_deadline = time.monotonic() + LABEL_SECONDS
     entry = ["--labels"] if getattr(sys, "frozen", False) else ["-m", "jarvis.tools.labels"]
     subprocess.Popen([sys.executable, *entry, str(LABEL_SECONDS), *spots],
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    return {"count": len(_numbered), "say": f"Numbered {len(_numbered)} things. Say 'click number' and the number.",
-            "verified": True}
 
 
 def click_number(number: int, action: str = "click"):
