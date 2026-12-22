@@ -5,7 +5,7 @@ The unit of observation is a requested behavior. A successful observation in one
 | ID | Requested capability | Evidence and remaining boundary |
 |---:|---|---|
 | 1 | Goal decomposition | Live — The desktop agent performed multi-step field entry and submission across two temporary Windows applications. |
-| 2 | Dynamic replanning | Code — TaskRunner requests remaining steps after failures. |
+| 2 | Dynamic replanning | Partial — Local Qwen generated replacement steps after a missing-file error. One proposal included an unsolicited editor close. Explicit document reads now stay within the reader. General replacement plans still require broader testing. |
 | 3 | Root cause investigation | Live — agent/diagnosis.py reads probes first, ranks the causes the measurements support and tries a fix only for a supported cause. Four playbooks (network, slow computer, full drive, one program) and a microphone diagnosis use it. A fault with no probe is not diagnosed. |
 | 4 | Reflection | Live — The solver identified the missing location from a real Windows file-read error. |
 | 5 | Alternative approaches | Live — Browser reload and cache bypass ran in sequence. |
@@ -21,7 +21,7 @@ The unit of observation is a requested behavior. A successful observation in one
 | 15 | Transactions | Partial — Undo tracks supported changes. Arbitrary external effects cannot be reversed. |
 | 16 | Simulation | Partial — Preview routine projects reversible window states and marks unsupported effects unknown. It does not execute the routine. |
 | 17 | Adaptive wait | Live — A delayed Windows message pump recovered inside the bounded wait. The original draft remained present. |
-| 18 | Loop prevention | Code — Solver limits attempts and suppresses duplicate actions. |
+| 18 | Loop prevention | Live — A missing document triggered two reads. The task runner stopped when the replacement plan repeated the exhausted step. |
 | 19 | Prioritization | Partial — Task priorities and interruption exist. No general preemptive scheduler. |
 | 20 | Background tasks | Partial — WatchBoard, reminders and timers have separate lifetimes. |
 | 21 | Screen fusion | Partial — OCR, UI Automation and vision are available. Their conclusions can disagree. |
@@ -53,7 +53,7 @@ The unit of observation is a requested behavior. A successful observation in one
 | 47 | Multilingual recognition | Open — Installed Whisper model is English-only. |
 | 48 | Speaker enrollment | Open — No enrolled speaker verification. |
 | 49 | Neural speech | Open — Windows speech rendering exists. A local neural voice was not verified. |
-| 50 | Conversational corrections | Code — agent/corrections.py and interrupt handling. |
+| 50 | Conversational corrections | Live — A typed follow-up corrected a minimize command for Character Map. Jarvis reversed the placement change and verified the restored window. Spoken interruption remains a separate check. |
 | 51 | Episodic memory | Live — A reopened private store retrieved an earlier turn by subject. |
 | 52 | Procedural memory | Live — A recorded two-window search ran again and both output files contained the expected results. |
 | 53 | Failure memory | Live — Every tried fix is stored for 180 days with its cause and whether a fresh measurement said it worked; "show repair history" lists them. |
@@ -74,7 +74,7 @@ The unit of observation is a requested behavior. A successful observation in one
 | 68 | Adaptive mapping | Partial — Handles are resolved again on replay. No automatic migration of changed application semantics. |
 | 69 | Pointer movement | Live — A guarded coordinate click and two custom-drawn visual target trials activated the expected controls. |
 | 70 | Demonstration recording | Partial — Jarvis action recording exists. Global user activity is not recorded as training data. |
-| 71 | Tool selection | Code — Tool finder ranks candidates. |
+| 71 | Tool selection | Live — Application discovery and document reading ranked first in a live agent. In a separate 99-request evaluation, the expected tool ranked first 89 times and within the first three 96 times. |
 | 72 | Composition | Live — A six-step task used Explorer, Calculator and Notepad. |
 | 73 | Script generation | Partial — Model-supplied commands remain subject to tool policy. |
 | 74 | Validation | Partial — Command and tool schemas constrain syntax. They cannot prove program behavior. |

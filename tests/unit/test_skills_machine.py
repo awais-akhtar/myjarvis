@@ -666,10 +666,17 @@ class CountByTypeTests(MachineCase):
             (self.folder / f"d{n}").mkdir()
         with mock.patch("jarvis.tools.skills_machine.FOLDER_LIMIT", 5):
             said = self.say("count_by_type", str(self.folder))
-        self.assertEqual(said, f"{self.folder.name} has no files.")  # nothing was found in the folders it did reach
+        self.assertIn("stopped counting", said)
         self.write("d1/x.txt")
         with mock.patch("jarvis.tools.skills_machine.FOLDER_LIMIT", 1):
-            self.assertIn("has no files", self.say("count_by_type", str(self.folder)))
+            self.assertIn("stopped counting", self.say("count_by_type", str(self.folder)))
+
+    def test_scan_deadline_never_reports_a_partial_tree_as_empty(self):
+        self.write("inside/notes.txt")
+        with mock.patch("jarvis.tools.skills_machine.COUNT_SECONDS", 0):
+            result = self.say("count_by_type", str(self.folder))
+        self.assertIn("stopped counting", result)
+        self.assertNotIn("has no files", result)
 
     def test_long_extensions_and_names_are_cut(self):
         self.write("x." + "e" * 200)

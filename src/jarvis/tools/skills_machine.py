@@ -13,6 +13,7 @@ import os
 import platform
 import re
 import subprocess
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -48,6 +49,7 @@ PRIVATE_FOLDERS = {".ssh", ".aws", ".gnupg", ".docker", ".kube", ".azure"}
 PASSWORD_IN_ADDRESS = re.compile(r"://[^/\s]*:[^@/\s]*@")
 PREVIEW_BYTES, TREE_LIMIT, CSV_ROWS, SHOWN = 200_000, 40, 200_000, 8
 COUNT_LIMIT, FOLDER_LIMIT = 50_000, 20_000
+COUNT_SECONDS = 2.0
 
 
 def _is_private_file(target: Path) -> bool:
@@ -278,21 +280,39 @@ class MachineSkills:
         if not root.is_dir():
             return reply(f"I could not find a folder at {folder}.")
         counts: Counter[str] = Counter()
+        deadline = time.monotonic() + COUNT_SECONDS
+        total = 0
         stopped = False
         for folders, (current, dirs, files) in enumerate(os.walk(root), 1):
-            dirs[:] = [d for d in dirs if d not in NOISE and not is_link(Path(current, d))]
-            counts.update((Path(f).suffix.lower() or "no extension")[:20] for f in files)
-            if sum(counts.values()) > COUNT_LIMIT or folders >= FOLDER_LIMIT:
+            for filename in files:
+                if total >= COUNT_LIMIT or time.monotonic() >= deadline:
+                    stopped = True
+                    break
+                counts[(Path(filename).suffix.lower() or "no extension")[:20]] += 1
+                total += 1
+            if stopped or folders >= FOLDER_LIMIT or time.monotonic() >= deadline:
                 stopped = True
                 break
+            allowed = []
+            for name in dirs:
+                if time.monotonic() >= deadline:
+                    stopped = True
+                    break
+                if name not in NOISE and not is_link(Path(current, name)):
+                    allowed.append(name)
+            if stopped:
+                break
+            dirs[:] = allowed
+        label = shorten(root.name or root.anchor, 40)
         if not counts:
-            return reply(f"{shorten(root.name, 40)} has no files.")
-        total = sum(counts.values())
+            if stopped:
+                return reply(f"I stopped counting before finding files in {label}.")
+            return reply(f"{label} has no files.")
         found = f"At least {total:,} files" if stopped else plural(total, "file")
         return reply(
-            f"{found} in {shorten(root.name, 40)}: "
+            f"{found} in {label}: "
             + ", ".join(f"{n} {e}" for e, n in counts.most_common(SHOWN))
-            + (" (I stopped counting there; the folder is very large)" if stopped else "")
+            + (" (I stopped counting at the scan limit)" if stopped else "")
             + "."
         )
 
