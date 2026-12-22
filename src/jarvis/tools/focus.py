@@ -55,19 +55,29 @@ def modal_popup(owner: int) -> int:
     return popup if popup != owner and user32.GetWindowTextLengthW(popup) else 0
 
 
-def show(handle: int, action: str) -> bool:
-    """Minimize, maximize or restore ``handle`` and report whether Windows confirms the new state."""
+def in_state(handle: int, action: str) -> bool:
+    """Read the current window state without activating or changing the window."""
     user32 = _user32()
-    command, query = SHOW_STATES[action]
-    for name in ("IsIconic", "IsZoomed"):
+    for name in ("IsIconic", "IsZoomed", "IsWindow", "IsWindowVisible"):
         getattr(user32, name).argtypes = [wintypes.HWND]
-    # A restored window is neither minimized nor maximized.
-    check = getattr(user32, query) if query else (lambda h: not user32.IsIconic(h) and not user32.IsZoomed(h))
-    user32.ShowWindow(handle, command)
+    if not user32.IsWindow(handle) or not user32.IsWindowVisible(handle):
+        return False
+    query = SHOW_STATES[action][1]
+    return bool(getattr(user32, query)(handle)) if query else not (user32.IsIconic(handle) or user32.IsZoomed(handle))
+
+
+def show(handle: int, action: str) -> bool:
+    """Change a window state and wait briefly for Windows to confirm it."""
+    user32 = _user32()
+    was_minimized = bool(user32.IsIconic(handle))
+    user32.ShowWindow(handle, SHOW_STATES[action][0])
+    # SW_RESTORE returns a minimized, previously maximized window to maximized first.
+    if action == "restore" and was_minimized and in_state(handle, "maximize"):
+        user32.ShowWindow(handle, SW_RESTORE)
     deadline = time.monotonic() + SETTLE_SECONDS
-    while not check(handle) and time.monotonic() < deadline:
+    while not in_state(handle, action) and time.monotonic() < deadline:
         time.sleep(0.05)
-    return bool(check(handle))
+    return in_state(handle, action)
 
 
 def foreground_handle() -> int:

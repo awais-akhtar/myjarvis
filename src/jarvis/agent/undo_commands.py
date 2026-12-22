@@ -13,7 +13,13 @@ _UNDO = re.compile(
     rf"(?:the )?last {_COUNT} {_THINGS}|{_COUNT} {_THINGS})|take that back|put (?:that|it) back", re.I)
 
 
+_WHOLE = re.compile(r"(?:undo|revert|take back|reverse) (?:all|everything|the whole (?:thing|chain|lot)|"
+                    r"all of (?:that|it)|everything you just did|that whole (?:thing|chain)|the last order)", re.I)
+
+
 def match_undo(text: str) -> Call | None:
+    if _WHOLE.fullmatch(text.strip().rstrip(".!")):
+        return Call("direct", "undo", {"whole": True})
     found = _UNDO.fullmatch(text.strip().rstrip(".!"))
     if not found:
         return None

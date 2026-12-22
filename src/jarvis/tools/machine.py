@@ -1,6 +1,8 @@
 """Whole-computer switches: sound, colour theme, radios, display mode and power."""
+import re
 import subprocess
 
+from . import child_process
 from .system import _powershell
 
 SOUND_ACTIONS = ("get", "mute", "unmute")
@@ -15,6 +17,10 @@ POWER = {
     "restart": ["shutdown.exe", "/r", "/t", "60"],
     "cancel": ["shutdown.exe", "/a"],
 }
+# The three plans every Windows has: their fixed ids. A computer may offer fewer, or a vendor's own.
+POWER_PLANS = {"saver": "a1841308-3541-4fab-bc81-f71556f20b4a", "balanced": "381b4222-f694-41f0-9685-ff5bb260df2e",
+               "performance": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"}
+POWERCFG = child_process.system32("powercfg.exe")
 # Fixed script; the radio kind and wanted state reach it through JARVIS_TEXT as "Kind State".
 RADIO_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
@@ -42,14 +48,35 @@ def _endpoint():
     return AudioUtilities.GetSpeakers().EndpointVolume
 
 
-def sound(action: str):
+def app_mixer(app: str, instance: str = ""):
+    """Select one active audio session, never another process with a similar name."""
+    from .screenmap import _join_com
+    from .skills_system import _stem
+    _join_com()
+    import psutil
+    from pycaw.pycaw import AudioUtilities
+
+    matches = []
+    for session in AudioUtilities.GetAllSessions():
+        try:
+            if session.State == 1 and session.Process and _stem(session.Process.name()) == _stem(app):
+                matches.append(session)
+        except psutil.Error:
+            continue
+    if len(matches) != 1 or (instance and matches[0].InstanceIdentifier != instance):
+        raise ValueError(f"I need one active audio session for {app}. Start playback in that application.")
+    return matches[0]
+
+
+def sound(action: str, app: str = ""):
     """Report the volume, or mute or unmute. Unlike the mute key, asking twice does not undo it."""
     if action not in SOUND_ACTIONS:
         raise ValueError("Sound actions are get, mute and unmute")
-    endpoint = _endpoint()
+    endpoint = app_mixer(app).SimpleAudioVolume if app else _endpoint()
     if action != "get":
         endpoint.SetMute(action == "mute", None)
-    level, muted = round(endpoint.GetMasterVolumeLevelScalar() * 100), bool(endpoint.GetMute())
+    level = round((endpoint.GetMasterVolume() if app else endpoint.GetMasterVolumeLevelScalar()) * 100)
+    muted = bool(endpoint.GetMute())
     return {"volume": level, "muted": muted, "say": f"Volume is {level} percent{', muted' if muted else ''}.",
             "verified": action == "get" or muted == (action == "mute")}
 
@@ -74,6 +101,25 @@ def theme(mode: str):
     return {"theme": mode, "say": f"Switched to {mode} mode.", "verified": _theme_values() == [THEMES[mode]] * 2}
 
 
+def wifi_link():
+    """Read the OS connectivity assessment for Wi-Fi only, without requesting an SSID or sending probes."""
+    value = _powershell("""
+$ErrorActionPreference = 'Stop'
+$wifi = @(Get-NetAdapter -Physical | Where-Object { $_.NdisPhysicalMedium -in 1,9 })
+$up = @($wifi | Where-Object { $_.Status -eq 'Up' })
+if (!$wifi.Count) { 'unknown'; return }
+if (!$up.Count) { 'disconnected'; return }
+$profiles = @(Get-NetConnectionProfile | Where-Object { $_.InterfaceIndex -in $up.InterfaceIndex })
+if (!$profiles.Count) { 'unknown'; return }
+if ($profiles | Where-Object { $_.IPv4Connectivity -eq 'Internet' -or $_.IPv6Connectivity -eq 'Internet' }) {
+    'internet'
+} else { 'local' }
+""").strip()
+    if value not in {"internet", "disconnected", "local", "unknown"}:
+        value = "unknown"
+    return {"link": value, "verified": value != "unknown"}
+
+
 def radio(name: str, state: str = ""):
     """Read Wi-Fi or Bluetooth, or turn it on or off."""
     if name not in RADIOS or state not in {"", "on", "off"}:
@@ -92,6 +138,37 @@ def display_mode(mode: str):
         raise ValueError("Display modes: " + ", ".join(DISPLAY_MODES))
     subprocess.run(["DisplaySwitch.exe", DISPLAY_MODES[mode]], check=True, timeout=30)
     return {"display": mode, "say": f"Asked Windows for the {mode} display mode."}
+
+
+def active_power_plan() -> str:
+    """The id of the Windows power plan in use, or "" when Windows would not say."""
+    found = re.search(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+                      child_process.run([POWERCFG, "/getactivescheme"], 10).stdout, re.I)
+    return found[0].lower() if found else ""
+
+
+def power_plan(plan: str = ""):
+    """Say which power plan is in use, or switch to saver, balanced or performance."""
+    names = {guid: name for name, guid in POWER_PLANS.items()}
+    if plan and plan not in POWER_PLANS:
+        raise ValueError("Power plans are " + ", ".join(POWER_PLANS))
+    if plan:
+        done = child_process.run([POWERCFG, "/setactive", POWER_PLANS[plan]], 10)
+        if done.returncode:
+            return {"say": f"Windows would not switch to the {plan} power plan on this computer.", "verified": False}
+    current = active_power_plan()
+    if plan:
+        worked = current == POWER_PLANS[plan]
+        return {"plan": names.get(current, "custom"), "verified": worked,
+                "say": f"Switched to the {plan} power plan." if worked else
+                f"I asked for the {plan} power plan but Windows reports {names.get(current, 'another plan')}."}
+    return {"plan": names.get(current, "custom"), "verified": bool(current),
+            "say": f"The {names[current]} power plan is in use." if current in names else
+            "A custom power plan is in use." if current else "I could not read the power plan."}
+
+
+def restore_power_plan(guid: str) -> bool:
+    return not child_process.run([POWERCFG, "/setactive", guid], 10).returncode and active_power_plan() == guid
 
 
 def power(action: str):

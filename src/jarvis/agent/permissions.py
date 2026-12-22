@@ -12,6 +12,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from .everyday_tools import SAVES
 from .intents import ACTION_TOOLS
 
 TIERS = ("ask-everything", "normal", "trusted-routine")  # increasing trust
@@ -51,7 +52,7 @@ class PermissionPolicy:
         for app in self.denied_apps:
             if title and app in title and call.name in ACTION_TOOLS:
                 return Decision(DENIED, f"you told me never to touch {app}")
-        if self.tier == "ask-everything" and call.name in ACTION_TOOLS:
+        if self.tier == "ask-everything" and (call.name in ACTION_TOOLS or call.name in SAVES):
             return Decision(NEEDS_APPROVAL, "your permissions ask before every action")
         return Decision(ALLOWED)
 

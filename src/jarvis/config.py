@@ -100,6 +100,8 @@ class Settings:
     planning: bool = False
     escalation: "Settings | None" = None  # a larger, usually cloud, model that is asked only after the local one fails
     pointer: bool = True  # show the mouse gliding to each control Jarvis acts on, with a click ripple
+    takeover: bool = True  # moving the mouse or pressing Escape twice takes control back from Jarvis at once
+    countdown: int = 3  # seconds to change your mind before a send or a permanent delete; 0 turns it off
 
     @classmethod
     def load(cls) -> "Settings":
@@ -114,4 +116,6 @@ class Settings:
                    os.getenv("JARVIS_BASE_URL", url).rstrip("/"),
                    os.getenv("JARVIS_API_KEY", ""), _data_dir(), _workspace(), steps,
                    os.getenv("JARVIS_PLANNING", "1").lower() in {"1", "on", "true"}, _escalation(steps),
-                   pointer=os.getenv("JARVIS_POINTER", "1").lower() not in {"0", "off", "false"})
+                   pointer=os.getenv("JARVIS_POINTER", "1").lower() not in {"0", "off", "false"},
+                   takeover=os.getenv("JARVIS_TAKEOVER", "1").lower() not in {"0", "off", "false"},
+                   countdown=max(0, min(10, int(os.getenv("JARVIS_COUNTDOWN", "3")))))

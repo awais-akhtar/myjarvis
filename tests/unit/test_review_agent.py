@@ -66,6 +66,7 @@ class Refusals(unittest.TestCase):
     def test_a_declined_step_is_not_tried_again(self):
         agent = MagicMock()
         agent._run_single.return_value = "Stopped because an action was declined."
+        agent.live.rescue.side_effect = lambda goal, reported, seen=None: reported
         runner = TaskRunner(agent)
         with patch.object(runner, "_inspect", return_value=(None, None, [])):
             runner.run("save it", [SimpleNamespace(goal="save it", expect="")])

@@ -18,7 +18,7 @@ VISION_URL = "http://localhost:11434/api/generate"
 VISION_TIMEOUT_SECONDS = 180
 OCR_TIMEOUT_SECONDS = 60
 SHOWN_LINES = 30
-LICENCE_NOTE = re.compile(r"\(?(?:Product )?Activation Failed\)?", re.I)
+LICENCE_NOTE = re.compile(r"\(?(?:Product )?Activation Failed\)?|licensed (?:to|under)|licen[cs]e terms", re.I)
 WAIT_SECONDS, MAX_WAIT_SECONDS, POLL_SECONDS = 60, 600, 1.0
 # Signs a screen gives about itself, most urgent first: what it is, the words that show it, and what to do next.
 SIGNS = (
@@ -26,7 +26,8 @@ SIGNS = (
      "Tell me to read the screen and I will give you the exact message."),
     ("a sign-in screen", r"sign[- ]?in|log[- ]?in|\bpassword\b|verification code",
      "Signing in is yours to do; I do not type passwords."),
-    ("an activation or licence notice", r"activat|licen[cs]e|product key|subscription",
+    ("an activation or licence notice", r"\bactivate\b|activation required|not activated|product key|"
+     r"(?:licen[cs]e|subscription) (?:expired|required|invalid|ended)|renew (?:your )?subscription",
      "Say 'close the popup' to dismiss it."),
     ("a question about saving", r"save changes|want to save|unsaved", "Say 'click save' or 'click cancel'."),
     ("a permission or privacy question", r"privacy|cookies?\b|consent|\ballow\b|permission",
@@ -208,7 +209,11 @@ def _lines(handle: int):
 def understand_screen(handle: int = 0):
     """What is in front: the window, its largest heading and any error, question or wait it shows."""
     handle = _target(handle)
-    words, _, _ = _lines(handle)
+    image, _ = _capture(handle)
+    words = recognise(_png(image))
+    width, height = image.size
+    interior = image.crop((width // 10, height // 5, width * 9 // 10, height * 9 // 10))
+    low, high = interior.convert("L").resize((96, 64)).getextrema()
     lines = _text_lines(words)
     title = desktop._window_title(handle) if handle else "the screen"
     said = f"You are looking at {title or 'an untitled window'}."
@@ -220,7 +225,8 @@ def understand_screen(handle: int = 0):
         said += f" It looks like {kind} ('{proof}'). {advice}"
     if not signs:
         said += " I see no error, question or loading message."
-    return {"window": title, "signs": [kind for kind, _, _ in signs], "say": said, "verified": True}
+    return {"window": title, "signs": [kind for kind, _, _ in signs], "say": said, "verified": True,
+            "flat_interior": high - low < 5, "words": sum(map(len, words))}
 
 
 def _where(x: int, y: int, size: tuple) -> str:

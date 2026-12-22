@@ -58,7 +58,7 @@ class Chains(unittest.TestCase):
                          ["open notepad", "wait two seconds", "write hi"])
 
 
-@patch.object(loop, "handle_personal", lambda *a: None)
+@patch.object(loop, "handle_personal", lambda *a, **k: None)
 class Again(unittest.TestCase):
     def test_a_question_is_not_what_gets_repeated(self):
         made = agent()

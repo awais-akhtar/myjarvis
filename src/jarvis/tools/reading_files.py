@@ -73,6 +73,8 @@ class FileReader:
             candidate = (root / name).resolve() if not Path(name).is_absolute() else Path(name).resolve()
             if candidate.is_relative_to(root) and candidate.is_file():
                 return self._checked(candidate)
+        if with_workspace is not None and (found := self.files.unique_document(name)):
+            return self._checked(found)
         raise ValueError(f"I cannot find {name} in the workspace, Documents, Desktop or Downloads")
 
     @staticmethod

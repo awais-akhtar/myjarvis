@@ -8,7 +8,7 @@ from collections import deque
 from functools import lru_cache
 
 from ..agent.wake import WAKE, after_wake
-from ..config import WHISPER_MODEL
+from ..config import VOSK_MODEL, WHISPER_MODEL
 from .audio import prepare_pcm
 
 
@@ -26,7 +26,7 @@ def _whisper_model():
 VOCABULARY = "Jarvis, open my computer. Jarvis, scroll down. Jarvis, go on C drive. Jarvis, undo that."
 
 
-def transcribe_pcm(data):
+def transcribe_pcm(data, vocabulary=""):
     """Transcribe a complete microphone turn using local CPU Whisper."""
     import numpy as np
     samples = np.frombuffer(prepare_pcm(data), dtype=np.int16).astype(np.float32) / 32768
@@ -34,7 +34,7 @@ def transcribe_pcm(data):
         return ""
     segments, _ = _whisper_model().transcribe(
         samples, language="en", beam_size=3, vad_filter=True,
-        condition_on_previous_text=False, initial_prompt=VOCABULARY)
+        condition_on_previous_text=False, initial_prompt=(VOCABULARY + " " + vocabulary.replace("\n", ", ")).strip())
     return " ".join(segment.text.strip() for segment in segments).strip()
 
 
@@ -76,13 +76,20 @@ BLOCK = 2048  # 128 ms at 16 kHz, four Silero frames
 MAX_SPEECH_BLOCKS = 235  # roughly 30 seconds of uninterrupted speech
 
 
-def listen_for(model_path: str, stop_event, progress=None, silence_blocks=6, level=None):
+def listen_for(model_path: str, stop_event, progress=None, silence_blocks=6, level=None, *,
+               captions=False, vocabulary=""):
     """Wait for speech, retaining its onset, and decode only after a natural pause."""
     import numpy as np
     import sounddevice as sd
     from faster_whisper.vad import get_vad_model
 
     vad = get_vad_model()
+    preview = None
+    previewed = 0
+    if captions and progress and VOSK_MODEL.is_dir():
+        with contextlib.suppress(Exception):  # a failed optional decoder must not disable Whisper
+            from vosk import KaldiRecognizer
+            preview = KaldiRecognizer(_speech_model(str(VOSK_MODEL)), 16000)
     recent = deque(maxlen=8)
     frames = []
     quiet = 0
@@ -107,8 +114,19 @@ def listen_for(model_path: str, stop_event, progress=None, silence_blocks=6, lev
                     progress("Hearing you")
                 continue
             frames.append(recent[-1])
+            if preview and len(frames) % 4 == 0:
+                try:
+                    preview.AcceptWaveform(b"".join(frames[previewed:]))
+                    previewed = len(frames)
+                    caption = json.loads(preview.PartialResult()).get("partial", "")
+                    if caption:
+                        progress("Draft · " + caption[-90:])
+                except (RuntimeError, ValueError):
+                    preview = None
             quiet = quiet + 1 if probability < 0.32 else 0
-            if quiet >= silence_blocks:
+            # Give long multi-clause commands a little more room at a natural pause.
+            extra_pause = min(3, len(frames) // 48) if silence_blocks == 6 else 0
+            if quiet >= silence_blocks + extra_pause:
                 break
             if len(frames) >= MAX_SPEECH_BLOCKS:
                 raise AudioRetry("Long continuous audio. Please pause between requests.")
@@ -116,7 +134,7 @@ def listen_for(model_path: str, stop_event, progress=None, silence_blocks=6, lev
         raise InterruptedError("Recording stopped")
     if progress:
         progress("Transcribing")
-    return transcribe_pcm(b"".join(frames))
+    return transcribe_pcm(b"".join(frames), vocabulary=vocabulary)
 
 
 def listen_wake(model_path: str, stop_event):
@@ -147,8 +165,10 @@ def listen_wake(model_path: str, stop_event):
     raise InterruptedError("Listening stopped")
 
 
-def listen_for_interrupt(stop_event, finished_event):
-    """Listen for stop during a voice command or reply."""
+def listen_for_interrupt(stop_event, finished_event, on_correction=None):
+    """Listen for stop during a voice command or reply; ``on_correction(text)`` is offered anything else heard.
+
+    It returns the words of a stop, or None when ``on_correction`` took what was said (the work then stops itself)."""
     import numpy as np
     import sounddevice as sd
 
@@ -170,6 +190,8 @@ def listen_for_interrupt(stop_event, finished_event):
             if not finished_event.is_set() and stop_requested(transcript):
                 stop_event.set()
                 return transcript
+            if on_correction is not None and not finished_event.is_set() and on_correction(transcript):
+                return None
 
 
 def stop_requested(transcript: str) -> bool:

@@ -57,7 +57,10 @@ internal sealed class WindowsSetup : Form
             file = Path.Combine(staging, name);
             status.Text = "Downloading " + name;
             progress.Value = 0;
-            await client.DownloadFileTaskAsync(new Uri(Release + name), file);
+            string url = name == "Jarvis-Vision.zip"
+                ? "https://github.com/awais-akhtar/myjarvis/releases/download/v0.1.0/Jarvis-Vision.zip"
+                : Release + name;
+            await client.DownloadFileTaskAsync(new Uri(url), file);
         }
         status.Text = "Verifying and extracting " + name;
         progress.Style = ProgressBarStyle.Marquee;

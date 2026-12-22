@@ -17,15 +17,17 @@ from pathlib import Path
 import psutil
 
 from ..util.files import is_link
+from . import child_process
 from .base import Tool
 
 PING_TARGET = "1.1.1.1"
 TEMP_AGE_SECONDS = 2 * 24 * 3600
 TOP_COUNT = 5
+PROGRAMS_KEPT = 40
 CLOSE_WAIT_SECONDS = 5.0
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-# Windows parts and security software that are never closed, whoever owns them.
+# Windows parts, security software and the local model Jarvis thinks with: never closed, whoever owns them.
 PROTECTED = {
+    "llama-server", "ollama", "ollama app", "ollama_llama_server",
     "system", "system idle process", "registry", "memory compression", "secure system", "smss", "csrss",
     "wininit", "winlogon", "services", "lsass", "lsaiso", "svchost", "fontdrvhost", "dwm", "explorer", "sihost",
     "ctfmon", "conhost", "taskhostw", "runtimebroker", "applicationframehost", "shellexperiencehost",
@@ -35,11 +37,17 @@ PROTECTED = {
 ALIASES = {"google chrome": "chrome", "edge": "msedge", "microsoft edge": "msedge", "word": "winword",
            "microsoft word": "winword", "powerpoint": "powerpnt", "vs code": "code", "visual studio code": "code",
            "file explorer": "explorer", "task manager": "taskmgr", "calculator": "calculatorapp",
-           "teams": "ms-teams"}
+           "teams": "ms-teams", "paint": "mspaint", "snipping tool": "snippingtool", "vscode": "code",
+           "character map": "charmap"}
 
 
 def _stem(name: str) -> str:
     return (name or "").casefold().removesuffix(".exe").strip()
+
+
+def executable_name(name):
+    key = _stem(name)
+    return ALIASES.get(key, key)
 
 
 def _size(count: float) -> str:
@@ -120,6 +128,61 @@ def _windows() -> list[tuple[int, int, bool]]:
     return found
 
 
+def application_health(name: str, partial: bool = False, handle: int = 0):
+    """Resolve visible applications without waiting on a frozen accessibility provider."""
+    import win32gui
+
+    from . import desktop, focus, screens
+    wanted = executable_name(name)
+    if not wanted:
+        raise ValueError("An application name is required.")
+    selected = handle
+    matches, windows = [], []
+    identities = {}
+    for handle, pid, hung in _windows():
+        if selected and handle != selected:
+            continue
+        if win32gui.GetWindow(handle, 4):  # An owned dialog belongs to its top-level window.
+            continue
+        title = desktop._window_title(handle)
+        if not title:
+            continue
+        try:
+            process = psutil.Process(pid)
+            executable = _stem(process.name())
+            identity = (pid, process.create_time())
+        except psutil.Error:
+            continue
+        if executable == "explorer" and win32gui.GetClassName(handle) not in {"CabinetWClass", "ExploreWClass"}:
+            continue
+        windows.append({"handle": handle, "title": title})
+        identities[handle] = (identity, hung, executable)
+        if selected or executable == wanted:
+            matches.append(handle)
+    if selected and not matches:
+        return {"status": "unknown", "verified": False, "say": "The selected application is unavailable."}
+    if not matches:
+        handle = focus.match_window(name, windows, exact=not partial)
+        if handle:
+            matches.append(handle)
+        elif any(focus.match_window(name, [w], exact=not partial) for w in windows):
+            return {"status": "ambiguous", "verified": True, "say": "Several windows match that name."}
+    if len(matches) > 1:
+        return {"status": "ambiguous", "verified": True, "say": "Several windows match that application."}
+    if not matches:
+        running = any(_stem(p.info["name"]) == wanted for p in psutil.process_iter(["name"]))
+        return {"status": "background" if running else "absent", "verified": True,
+                "say": "A process exists without a visible window." if running else "No matching window or process."}
+    handle = matches[0]
+    identity, hung, executable = identities[handle]
+    modal = focus.modal_popup(handle) if not hung else 0
+    status = ("hung" if hung else "dialog" if modal else "minimized" if win32gui.IsIconic(handle)
+              else "visible" if screens.reachable(handle) else "offscreen")
+    return {"status": status, "handle": handle, "identity": identity, "modal": modal,
+            "executable": executable, "foreground": focus.foreground_handle() == handle,
+            "verified": True, "say": f"{name} window status is {status}."}
+
+
 class Processes:
     """The process operations close_program needs."""
 
@@ -183,24 +246,19 @@ def _addresses() -> list[tuple[str, str]]:
     return found
 
 
-def _system32(program: str) -> str:
-    return os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", program)
-
-
 def _run(argv: list[str]) -> str:
-    done = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=20, check=False,
-                          creationflags=NO_WINDOW)
-    return done.stdout
+    return child_process.run(argv, 20).stdout
 
 
 def _wifi_name() -> str:
     """The network name, or "" when there is none or Windows hides it."""
-    found = re.search(r"^\s+SSID\s+:\s*(.+?)\s*$", _run([_system32("netsh.exe"), "wlan", "show", "interfaces"]), re.M)
+    shown = _run([child_process.system32("netsh.exe"), "wlan", "show", "interfaces"])
+    found = re.search(r"^\s+SSID\s+:\s*(.+?)\s*$", shown, re.M)
     return found[1] if found else ""
 
 
 def _ping() -> str:
-    return _run([_system32("ping.exe"), "-n", "4", "-w", "2000", PING_TARGET])
+    return _run([child_process.system32("ping.exe"), "-n", "4", "-w", "2000", PING_TARGET])
 
 
 def _windows_version() -> str:
@@ -251,14 +309,18 @@ class SystemSkills:
                  + (" (nearly full)" if total and free / total < 0.1 else "") for name, free, total in drives]
         return _answer("; ".join(parts) + ".")
 
-    def top_programs(self, by: str = ""):
+    def top_programs(self, by: str = "", name: str = ""):
         if by not in ("", "memory", "cpu"):
             raise ValueError("by is memory, cpu or empty")
+        target = executable_name(name).removesuffix(".exe") if name else ""
         totals: dict[str, list] = {}
         for name, memory, cpu in self._processes():
             if _stem(name) == "system idle process":
                 continue
-            entry = totals.setdefault(name.removesuffix(".exe"), [0, 0.0])
+            stem = name.casefold().removesuffix(".exe")
+            if target and stem != target:
+                continue
+            entry = totals.setdefault(stem, [0, 0.0])
             entry[0] += memory
             entry[1] += cpu
         if not totals:
@@ -272,7 +334,10 @@ class SystemSkills:
             busy = [f"{n} {round(v[1])} percent" for n, v in top if v[1] >= 1]
             said.append("Most processor: " + ", ".join(busy) + "." if busy else
                         "No program is using much processor time.")
-        return _answer(" ".join(said))
+        busiest = sorted(totals.items(), key=lambda item: (item[1][1], item[1][0]), reverse=True)[:PROGRAMS_KEPT]
+        # The figures behind the sentence, for a repair that needs to know how heavy one program is.
+        return {**_answer(" ".join(said)),
+                "programs": {name.casefold(): {"bytes": v[0], "cpu": round(v[1], 1)} for name, v in busiest}}
 
     def _closable(self) -> dict[int, str]:
         """pid -> name of the processes that may be closed: this user's own, outside Windows and Jarvis."""
@@ -285,9 +350,8 @@ class SystemSkills:
     def close_program(self, name: str = "", force: bool = False):
         """Ask a program to close; end it only when force is set. With no name, the one not responding."""
         allowed = self._closable()
-        wanted = _stem(name.strip().strip("'\""))
+        wanted = executable_name(name.strip().strip("'\""))
         if wanted:
-            wanted = ALIASES.get(wanted, wanted)
             targets = {pid: n for pid, n in allowed.items() if _stem(n) == wanted}
             if not targets:
                 if wanted in PROTECTED or "jarvis" in wanted:
@@ -332,7 +396,7 @@ class SystemSkills:
             return _answer("You are not connected to a network.")
         try:
             wifi = self._wifi_name()
-        except (OSError, subprocess.TimeoutExpired):
+        except (OSError, subprocess.SubprocessError):
             wifi = ""
         listed = ", ".join(f"{address} on {adapter}" for adapter, address in addresses)
         network = f"Wi-Fi network {wifi}. " if wifi else "I see no Wi-Fi name. "
@@ -341,7 +405,7 @@ class SystemSkills:
     def ping_check(self):
         try:
             output = self._ping()
-        except (OSError, subprocess.TimeoutExpired):
+        except (OSError, subprocess.SubprocessError):
             return _answer("I could not run the ping.", False)
         # Only real replies carry TTL, in every Windows language.
         times = [int(t) for t in re.findall(r"[=<]\s*(\d+)\s*ms\s+TTL=", output, re.I)]
@@ -398,9 +462,9 @@ class SystemSkills:
             return _answer("I could not find a safe temporary folder.", False)
         sizes = [size for _, size in self._old_files(folder)]
         if not sizes:
-            return _answer("There are no temporary files older than 2 days.")
-        return _answer(f"{len(sizes)} temporary files older than 2 days take {_size(sum(sizes))}. "
-                       "Say delete the temp files to remove them.")
+            return {**_answer("There are no temporary files older than 2 days."), "bytes": 0}
+        return {**_answer(f"{len(sizes)} temporary files older than 2 days take {_size(sum(sizes))}. "
+                          "Say delete the temp files to remove them."), "bytes": sum(sizes)}
 
     def temp_clean(self):
         folder = self._temp_folder()
@@ -423,10 +487,13 @@ class SystemSkills:
 
     def tools(self):
         return {
+            "application_health": Tool("Check one application's window, process and responsiveness.",
+                                       application_health,
+                                       {"name": "string", "partial": "boolean", "handle": "integer"}, ("name",)),
             "battery_report": Tool("Battery level and time left.", self.battery_report, {}),
             "disk_report": Tool("Free space on every drive.", self.disk_report, {}),
             "top_programs": Tool("Programs using the most memory or CPU; by is memory, cpu or empty.",
-                                 self.top_programs, {"by": "string"}),
+                                 self.top_programs, {"by": "string", "name": "string"}),
             "close_program": Tool("Ask a program to close; empty name means the one not responding. Set force "
                                   "only when the user asks to force it.", self.close_program,
                                   {"name": "string", "force": "boolean"}, (), True),

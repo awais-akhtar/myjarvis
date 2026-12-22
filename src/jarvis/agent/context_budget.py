@@ -19,6 +19,12 @@ SCHEMA_SHARE = 0.55
 CORE_TOOLS = ("list_windows", "active_window", "inspect_window", "window_action", "control_action",
               "input_action", "press_key", "open_app", "open_url", "read_screen", "run_command", "read_file",
               "write_file", "list_files", "system_info")
+# Without these a desktop request cannot be done at all, so they are offered before anything the wording points to.
+ESSENTIAL_TOOLS = CORE_TOOLS[:5]
+# Words so common in tool names ("find_files", "word_frequency", "windows_updates") that matching them says nothing.
+GENERIC_WORDS = frozenset({"find", "list", "add", "text", "number", "type", "word", "window", "file", "count", "check",
+                           "info", "log", "show", "get", "set", "make", "read", "pick", "time", "date", "today",
+                           "summary", "update", "help", "base", "case", "line", "task"})
 
 
 def estimate(text: str) -> int:
@@ -49,8 +55,10 @@ def _cost(message) -> int:
     return tokens + 4
 
 
-def select_tools(schemas: list, messages: list, budget: int) -> list:
-    """The tools most likely to be wanted, within ``budget`` tokens and in their original order."""
+def select_tools(schemas: list, messages: list, budget: int, favoured=()) -> list:
+    """The tools most likely to be wanted, within ``budget`` tokens and in their original order.
+
+    ``favoured`` names tools another judge (the tool finder) already picked for this request."""
     sizes = [estimate(json.dumps(schema, separators=(",", ":"))) for schema in schemas]
     if sum(sizes) <= budget:
         return schemas
@@ -61,11 +69,15 @@ def select_tools(schemas: list, messages: list, budget: int) -> list:
     def rank(index):
         name = schemas[index]["name"]
         named = {part.rstrip("s") for part in name.split("_")}
+        if name not in CORE_TOOLS:
+            named -= GENERIC_WORDS  # a core tool's own words are meaningful; an everyday tool's generic ones are not
         described = {w.rstrip("s") for w in re.findall(r"[a-z]{3,}", schemas[index].get("description", "").lower())}
         score = 3 * len(words & named) + len(words & described)
         core = CORE_TOOLS.index(name) if name in CORE_TOOLS else len(CORE_TOOLS)
-        # Tools already called, then those the words point to, then the core set, then whatever still fits.
-        return (name not in used, score < 3, core == len(CORE_TOOLS), -score, core, index)
+        # Tools already called, the few every desktop request needs, those picked for the request, those its words
+        # point to, then the rest of the core set, then whatever still fits.
+        return (name not in used, name not in ESSENTIAL_TOOLS, name not in favoured, score < 3,
+                core == len(CORE_TOOLS), -score, core, index)
 
     chosen, total = set(), 0
     for index in sorted(range(len(schemas)), key=rank):
@@ -114,11 +126,11 @@ def fit_messages(messages: list, budget: int) -> list:
     return messages
 
 
-def fit(model, messages: list, schemas: list) -> tuple[list, list]:
+def fit(model, messages: list, schemas: list, favoured=()) -> tuple[list, list]:
     """``messages`` and ``schemas`` cut down to what ``model`` can hold."""
     limit = prompt_limit(model)
     if limit is None:
         return messages, schemas
-    schemas = select_tools(schemas, messages, int(limit * SCHEMA_SHARE))
+    schemas = select_tools(schemas, messages, int(limit * SCHEMA_SHARE), favoured)
     taken = estimate(json.dumps(schemas, separators=(",", ":"))) if schemas else 0
     return fit_messages(messages, limit - taken), schemas

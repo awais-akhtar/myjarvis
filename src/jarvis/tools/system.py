@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..util.files import is_link
+from . import child_process
 
 # Each volume key press moves the level by two points, so five presses make a noticeable step.
 MEDIA_KEYS = {"stop": 1, "playpause": 1, "nexttrack": 1, "prevtrack": 1,
@@ -72,16 +73,37 @@ class Workspace:
         target = self.resolve(path)
         return [{"name": p.name, "directory": p.is_dir()} for p in sorted(target.iterdir())][:200]
 
-    def _walk(self):
+    def _walk(self, *, require_complete=False):
         """Workspace files, skipping hidden folders, links and junctions, up to a fixed count."""
         seen = 0
-        for folder, names, files in os.walk(self.root):
+        def unavailable(error):
+            if require_complete:
+                raise ValueError("Some folders could not be checked. Specify the full file path.") from error
+
+        for folder, names, files in os.walk(self.root, onerror=unavailable):
             names[:] = [n for n in names if not n.startswith(".") and not is_link(Path(folder, n))]
             for name in files:
                 seen += 1
                 if seen > SEARCH_FILE_LIMIT:
+                    if require_complete:
+                        raise ValueError("The workspace search limit was reached. Specify the full file path.")
                     return
-                yield Path(folder, name)
+                path = Path(folder, name)
+                if not is_link(path):
+                    yield path
+
+    def unique_document(self, name: str):
+        """Recover a bare document name only when the bounded workspace scan proves uniqueness."""
+        if Path(name).name != name or name.startswith(".") or ":" in name:
+            return None
+        match = None
+        for path in self._walk(require_complete=True):
+            if path.name.casefold() != name.casefold():
+                continue
+            if match is not None:
+                raise ValueError(f"Several files are named {name}. Specify the folder.")
+            match = self.resolve(str(path))
+        return match
 
     def find_files(self, query: str, content: bool = False):
         """Files whose name, or with ``content`` whose text, contains ``query``; newest first, at most 20."""
@@ -90,8 +112,6 @@ class Workspace:
             raise ValueError("Say what to look for")
         hits = []
         for path in self._walk():
-            if is_link(path):
-                continue
             if content:
                 if path.suffix.lower() not in TEXT_TYPES or path.stat().st_size > SEARCH_TEXT_BYTES:
                     continue
@@ -192,12 +212,9 @@ def system_info(topic: str):
     """Read one fact about this computer. Topics are fixed; the answer is the script's own output."""
     if topic not in INFO_SCRIPTS:
         raise ValueError("Topics: " + ", ".join(INFO_SCRIPTS))
-    done = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", INFO_SCRIPTS[topic]],
-                          capture_output=True, text=True, timeout=INFO_TIMEOUT_SECONDS, check=False,
-                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    text = done.stdout.strip()
-    if done.returncode or not text:
-        raise RuntimeError(done.stderr.strip()[:300] or f"No {topic} information is available")
+    text = child_process.powershell(INFO_SCRIPTS[topic], INFO_TIMEOUT_SECONDS, strict=True)
+    if not text:
+        raise RuntimeError(f"No {topic} information is available")
     return {"topic": topic, "say": text, "verified": True}
 
 
@@ -222,15 +239,8 @@ READ_CLIPBOARD = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); 
 
 
 def _powershell(script: str, text: str = "") -> str:
-    """Run a fixed script; any user text reaches it only through an environment variable, never inside the script."""
-    done = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-                          capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=INFO_TIMEOUT_SECONDS, check=False,
-                          env={**os.environ, "JARVIS_TEXT": text},
-                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if done.returncode:
-        raise RuntimeError(done.stderr.strip()[:300] or "The command failed")
-    return done.stdout.strip()
+    """Run a fixed script that must succeed; user text reaches it only through the environment, never the script."""
+    return child_process.powershell(script, INFO_TIMEOUT_SECONDS, text, strict=True)
 
 
 def clipboard(action: str, text: str = ""):
@@ -286,13 +296,18 @@ def lock_screen():
     return {"locked": True, "say": "Locked."}
 
 
-def volume(level: int):
+def volume(level: int, app: str = ""):
     if not 0 <= level <= 100:
         raise ValueError("Volume must be between 0 and 100")
-    from .machine import _endpoint
-    endpoint = _endpoint()
-    endpoint.SetMasterVolumeLevelScalar(level / 100, None)
-    observed = round(endpoint.GetMasterVolumeLevelScalar() * 100)
+    from .machine import _endpoint, app_mixer
+    if app:
+        mixer = app_mixer(app).SimpleAudioVolume
+        mixer.SetMasterVolume(level / 100, None)
+        observed = round(mixer.GetMasterVolume() * 100)
+    else:
+        endpoint = _endpoint()
+        endpoint.SetMasterVolumeLevelScalar(level / 100, None)
+        observed = round(endpoint.GetMasterVolumeLevelScalar() * 100)
     return {"volume": observed, "say": f"Volume is {observed} percent.", "verified": abs(observed - level) <= 1}
 
 

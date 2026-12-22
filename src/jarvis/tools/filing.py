@@ -7,12 +7,12 @@ import os
 import time
 from pathlib import Path
 
+from ..util.files import PARTIAL
 from . import explorer
 from .system import OPENABLE, _powershell
 
 FORBIDDEN = explorer.FORBIDDEN
 RECENT_SECONDS = 120  # a file changed this recently may still be downloading
-PARTIAL = {".crdownload", ".part", ".tmp", ".download"}
 
 
 def _selected() -> Path:

@@ -67,6 +67,18 @@ class VisionModel:
         self.close()
         raise RuntimeError("Timed out starting Qwen3-VL")
 
+    def structured(self, messages, schema):
+        """Use a task-specific response schema without the chat tool envelope or streaming."""
+        with self.lock:
+            self.start()
+            response = self.request({
+                "model": "qwen3-vl-2b", "messages": messages, "stream": False,
+                "temperature": 0, "max_tokens": 512 if schema.get("type") == "array" else 160,
+                "response_format": {"type": "json_schema", "json_schema": {
+                    "name": "verification", "strict": True, "schema": schema}},
+            }, timeout=60)
+            return response["choices"][0]["message"]["content"]
+
     def complete(self, messages, tools):
         with self.lock:
             self.start()

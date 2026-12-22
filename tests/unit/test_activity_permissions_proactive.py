@@ -79,7 +79,7 @@ class ProactiveTests(unittest.TestCase):
         now, sent = [datetime(2026, 1, 1, 9)], []
         with tempfile.TemporaryDirectory() as tmp:
             tips = Proactive(sent.append, lambda: now[0], Path(tmp),
-                             {"battery": lambda: (10, False), "disk": lambda: 3.0})
+                             {"battery": lambda: (10, False), "disk": lambda: 3.0}, idle=lambda: 60.0)
             self.assertEqual(tips.tick(), [])  # off by default
             tips.proactive_tips("on")
             self.assertEqual(len(tips.tick()), 2)
@@ -90,7 +90,18 @@ class ProactiveTests(unittest.TestCase):
             self.assertEqual(tips.tick(), [])  # daily cap of 4 reached
             now[0] += timedelta(days=1)
             self.assertEqual(len(Proactive(sent.append, lambda: now[0], Path(tmp),
-                                           {"battery": lambda: (10, True), "disk": lambda: 3.0}).tick()), 1)
+                                           {"battery": lambda: (10, True), "disk": lambda: 3.0},
+                                           idle=lambda: 60.0).tick()), 1)
+
+    def test_a_tip_waits_for_a_pause_in_typing_and_then_arrives(self):
+        sent, quiet = [], [0.5]
+        with tempfile.TemporaryDirectory() as tmp:
+            tips = Proactive(sent.append, lambda: datetime(2026, 1, 1, 9), Path(tmp),
+                             {"battery": lambda: (10, False), "disk": lambda: 300.0}, idle=lambda: quiet[0])
+            tips.proactive_tips("on")
+            self.assertEqual(tips.tick(), [])  # the person is typing right now
+            quiet[0] = 12.0
+            self.assertEqual(len(tips.tick()), 1)
 
     def test_commands(self):
         self.assertEqual(match_proactive("turn on proactive tips").arguments, {"action": "on"})

@@ -79,24 +79,41 @@ def _place(handle: int, left: int, top: int, width: int, height: int):
         raise RuntimeError("Windows did not allow that window to be moved")
 
 
+def reachable(handle: int) -> bool:
+    """Check that the user can reach a portion of the title bar on a connected display."""
+    import win32gui
+
+    if not win32gui.IsWindowVisible(handle) or win32gui.IsIconic(handle):
+        return False
+    left, top, right, bottom = win32gui.GetWindowRect(handle)
+    for monitor in monitors():
+        x, y = monitor["left"], monitor["top"]
+        width = min(right, x + monitor["width"]) - max(left, x)
+        height = min(bottom, top + 40, y + monitor["height"]) - max(top, y)
+        if width >= 80 and height >= 16:
+            return True
+    return False
+
+
 def move_window_to_screen(handle: int, screen: str):
     """Move a window to another monitor, keeping it maximized if it was."""
     user32 = _user32()
     found = monitors()
     nearest = user32.MonitorFromWindow(handle, 2)
     current = next((i for i, m in enumerate(found) if m["handle"] == nearest), 0)
-    target = found[pick(found, current, screen)]
+    target = found[current] if screen == "center" else found[pick(found, current, screen)]
     maximized = bool(user32.IsZoomed(handle))
     user32.ShowWindow(handle, SW_RESTORE)
     rect = wintypes.RECT()
-    user32.GetWindowRect(handle, ctypes.byref(rect))
+    if not user32.GetWindowRect(handle, ctypes.byref(rect)):
+        raise RuntimeError("The window is no longer available")
     width = min(rect.right - rect.left, target["width"])
     height = min(rect.bottom - rect.top, target["height"])
     _place(handle, target["left"] + (target["width"] - width) // 2, target["top"] + (target["height"] - height) // 2,
            width, height)
     if maximized:
         user32.ShowWindow(handle, SW_MAXIMIZE)
-    moved = user32.MonitorFromWindow(handle, 2) == target["handle"]
+    moved = user32.MonitorFromWindow(handle, 2) == target["handle"] and reachable(handle)
     return {"moved": screen, "verified": moved,
             "say": "Moved the window." if moved else "The window did not move to that screen."}
 

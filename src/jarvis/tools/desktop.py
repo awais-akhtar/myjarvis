@@ -31,6 +31,8 @@ def _windows_list():
 def _window_title(handle):
     import ctypes
     from ctypes import wintypes
+    if type(handle) is not int or handle <= 0 or not hasattr(ctypes, "windll"):
+        return ""
     user32 = ctypes.windll.user32
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     title = ctypes.create_unicode_buffer(1024)
@@ -171,6 +173,14 @@ def open_app(app: str):
 
 def window_action(handle: int, action: str):
     _windows()
+    if action == "repaint":
+        import win32con
+        import win32gui
+        if focus.foreground_handle() != handle or focus.modal_popup(handle):
+            raise ValueError("The target is no longer the active application")
+        flags = win32con.RDW_INVALIDATE | win32con.RDW_ALLCHILDREN | win32con.RDW_FRAME
+        win32gui.RedrawWindow(handle, None, None, flags)
+        return {"action": action, "handle": handle, "say": "Requested a redraw."}
     from pywinauto import Desktop
     window = Desktop(backend="uia").window(handle=handle)
     if action == "focus":
@@ -235,7 +245,7 @@ def input_action(handle: int, action: str, x: int = 0, y: int = 0, text: str = "
 
 
 MAX_SHAPES = 4
-OVERLAY_TITLES = {"tk", "Jarvis click ripple"}
+OVERLAY_TITLES = {"tk", "Jarvis click ripple", "Jarvis highlight"}
 OVERLAY_WAIT_SECONDS = 0.5
 MIN_CANVAS = 120  # pixels; a smaller white patch is not a canvas
 INK_LEVEL = 100  # a pixel darker than this counts as ink

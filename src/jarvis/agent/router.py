@@ -9,7 +9,7 @@ import re
 from ..models.types import Call
 from ..tools.actions import READ_ONLY_QUERIES
 from .commands import SPOKEN_KEYS
-from .intents import COMPUTER_WORDS
+from .intents import COMPUTER_WORDS, conversational_turn
 from .prompts import ROUTER_PROMPT
 
 TOOL_NAME = "choose_command"
@@ -47,6 +47,8 @@ REQUIRED_WORDS = {
     "create a folder called {argument}": r"folder|directory", "find": r"find|search|look for|locate",
     "save": r"save|store|keep", "scroll up": r"scroll|up|higher|top", "scroll down": r"scroll|down|lower|bottom",
     "go back": r"back|previous|return|earlier", "go forward": r"forward|next|ahead",
+    "find next": r"next|another|following|again", "find previous": r"previous|prior|earlier",
+    "go to previous tab": r"tabs?", "go to next tab": r"tabs?",
     "zoom in": r"in|bigger|larger|magnify|enlarge|increase|big|more|zoom",
     "zoom out": r"out|smaller|shrink|reduce|decrease|small|less|tiny|zoom",
     "bigger": r"bigger|larger|big|enlarge|increase", "smaller": r"smaller|shrink|reduce|decrease|small",
@@ -129,6 +131,8 @@ def parse_text(text: str) -> dict | None:
 def route_command(agent, request: str) -> str | None:
     """Ask the model which command the sentence means; None for questions, chat and anything unmatched."""
     if request.rstrip().endswith("?") or _QUESTION.match(request) or len(request.split()) > MAX_WORDS:
+        return None
+    if re.match(r"^(?:what|where|when|which)\b", request, re.I) and conversational_turn(request):
         return None
     choices = [c for c in COMMANDS if _eligible(c, request)]
     params = TOOL_SCHEMA["parameters"]

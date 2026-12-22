@@ -7,6 +7,7 @@ ACTION_TOOLS = {"window_state", "open_app", "window_action", "control_action", "
                 "media_key", "browse", "run_command", "save_document", "save_page_text",
                 "file_task", "make_pdf", "open_url", "save_screenshot", "lock_screen",
                 "clipboard", "brightness", "open_folder", "mouse", "sound", "theme", "radio", "display_mode", "power",
+                "power_plan",
                 "move_window_to_screen", "arrange_apps",
                 "close_popup", "point_at", "drag_text", "open_place", "open_item", "go_back",
                 "go_up", "new_folder", "scroll",

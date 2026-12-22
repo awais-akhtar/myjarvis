@@ -86,8 +86,8 @@ class MousePositionTests(unittest.TestCase):
         self.assertEqual(flags.count(mouse.MOUSEEVENT_LEFTDOWN), 1)
 
     def test_a_drag_travels_in_small_steps_and_ends_at_the_target(self):
-        with (patch("jarvis.tools.mouse._send") as send, patch("time.sleep"),
-              patch("pyautogui.size", return_value=(800, 600))):
+        with (patch("jarvis.tools.mouse._send") as send, patch("time.sleep"), patch("pyautogui.moveTo"),
+              patch("pyautogui.failSafeCheck"), patch("pyautogui.size", return_value=(800, 600))):
             mouse.drag_path([(100, 100), (160, 100), (160, 220)])
         moves = [call.args[1:3] for call in send.call_args_list
                  if call.args[0] == mouse.MOUSEEVENT_MOVE][1:]  # the first move places the pointer
@@ -174,6 +174,7 @@ class CanvasTests(unittest.TestCase):
         canvas = patch.object(desktop, "canvas_area", return_value=(0, 0, 400, 400))
         with (patch("pywinauto.Desktop") as windows, canvas,
               patch.object(desktop, "_ink", return_value=0), patch("pyautogui.moveTo"),
+              patch("pyautogui.failSafeCheck"),
               patch("pyautogui.size", return_value=(800, 600)), patch("jarvis.tools.mouse._send") as sent,
               patch("time.sleep")):
             windows.return_value.window.return_value.rectangle.return_value = FakeRect()

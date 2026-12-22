@@ -51,6 +51,7 @@ class RecorderTests(unittest.TestCase):
 
     def test_nothing_is_recorded_when_not_recording(self):
         recorder = macros.Recorder()
+        recorder.add(call("undo", count=1), {})  # taking something back is never a step of a routine
         recorder.add(call("open_app", app="Notepad"), {})
         recorder.start()
         self.assertEqual(recorder.stop()[0], [])
@@ -122,12 +123,10 @@ class ReplayTests(unittest.TestCase):
             {"tool": "open_app", "arguments": {"app": "Notepad"}},
             {"tool": "input_action", "arguments": {"handle": 1, "action": "type", "text": "Hi"},
              "window": "Notes - Notepad"}])
-        patcher = patch("time.sleep")
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def agent(self, results=None):
         agent = MagicMock()
+        agent.stop.event.wait.return_value = False
         self.calls = []
 
         def execute(item):
@@ -146,6 +145,12 @@ class ReplayTests(unittest.TestCase):
                          [("open_app", {"app": "Notepad"}),
                           ("input_action", {"handle": 42, "action": "type", "text": "Hi"})])
 
+    def test_unverified_or_held_result_stops_the_replay(self):
+        for blocked in ({"held": True}, {"verified": False}):
+            result = macros.replay(self.agent({"open_app": blocked}), self.library, "setup")
+            self.assertFalse(result["verified"])
+            self.assertEqual([c[0] for c in self.calls], ["open_app"])
+
     def test_a_declined_step_stops_the_replay(self):
         result = macros.replay(self.agent({"open_app": {"error": "User declined action"}}), self.library, "setup")
         self.assertFalse(result["verified"])
@@ -155,7 +160,8 @@ class ReplayTests(unittest.TestCase):
     def test_a_missing_window_stops_the_replay_without_guessing(self):
         agent = self.agent()
         agent.execute.side_effect = lambda item: [] if item.name == "list_windows" else {"ok": True}
-        result = macros.replay(agent, self.library, "setup")
+        with patch("jarvis.util.waiting.time.monotonic", side_effect=[0, 0, 2]):
+            result = macros.replay(agent, self.library, "setup")
         self.assertIn("exactly one open window", result["say"])
 
     def test_forbidden_tools_in_a_file_are_not_run(self):
@@ -182,7 +188,7 @@ class BoardTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "already exists"):
                 board.stop("one")
             self.assertTrue(board.recorder.active)
-            self.assertIn("Saved 'two' with 1 steps", board.stop("two")["say"])
+            self.assertIn("Saved 'two' with 1 step", board.stop("two")["say"])
 
     def test_stopping_needs_a_name_and_an_empty_recording_saves_nothing(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -202,6 +208,38 @@ class BoardTests(unittest.TestCase):
             board.recorder.add(call("open_app", app="Notepad"), {})
             board.recorder.add(call("input_action", handle=1, action="type", text="Tr0ub4dor&3"), {})
             self.assertIn("looks like a password", board.stop("login")["say"])
+
+    def test_what_was_just_done_can_be_saved_without_having_started_recording(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = macros.MacroBoard(folder)
+            recorder = board.recorder
+            recorder.new_turn()
+            recorder.add(call("open_app", app="Notepad"), {})
+            recorder.new_turn()
+            recorder.add(call("open_app", app="Paint"), {})
+            recorder.add(call("input_action", handle=1, action="type", text="hello there"), {})
+            recorder.add(call("input_action", handle=1, action="type", text="Tr0ub4dor&3"), {})  # a password
+            self.assertIn("Saved 'paint demo' with 2 steps", board.save_last("paint demo")["say"])
+            self.assertIn("with 2 steps", board.save_last("last two", 2)["say"])
+            self.assertEqual([s["tool"] for s in board.library.load("paint demo")], ["open_app", "input_action"])
+
+    def test_nothing_to_save_and_saving_while_recording_are_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            board = macros.MacroBoard(folder)
+            with self.assertRaisesRegex(ValueError, "not done anything"):
+                board.save_last("empty")
+            board.start()
+            with self.assertRaisesRegex(ValueError, "Stop recording first"):
+                board.save_last("busy")
+
+    def test_the_phrases_for_saving_and_running_routines(self):
+        self.assertEqual(match_macro("remember that as netflix night").arguments, {"name": "netflix night", "count": 0})
+        self.assertIsNone(match_macro("remember that Lighthouse uses blue glass"))
+        self.assertEqual(match_macro("save the last five steps as setup").arguments, {"name": "setup", "count": 5})
+        self.assertEqual(match_macro("call that my morning routine").arguments["name"], "morning")
+        self.assertEqual(match_macro("do my netflix night routine", ["netflix night"]).name, "macro_run")
+        self.assertIsNone(match_macro("do my gym routine", ["netflix night"]))
+        self.assertEqual(match_macro("list my routines").name, "macro_list")
 
 
 if __name__ == "__main__":

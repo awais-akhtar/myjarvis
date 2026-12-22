@@ -167,29 +167,12 @@ def selected_search_steps(entries, selections, inventory, request):
 
 def ground_search_requests(request, inventory):
     """Resolve explicit searches against unique, observed UIA controls."""
-    clause = re.compile(r"""in\s+window\s+(\d+)\s+search\s+for\s+(['"])(.*?)\2""", re.I)
-    remaining = request.strip()
-    searches = []
-    while True:
-        match = clause.match(remaining)
-        if not match:
-            return None
-        searches.append((int(match[1]), match[3]))
-        remaining = remaining[match.end():].lstrip()
-        if not remaining.startswith("."):
-            return None
-        remaining = remaining[1:].lstrip()
-        if remaining.lower().startswith("in window "):
-            continue
-        break
-    if not re.fullmatch(r"(?:verify|check) (?:the |both )?results? (?:in|for) (?:each|both) windows?\.?",
-                        remaining, re.I):
+    searches = semantic_search_entries(request)
+    if not searches:
         return None
-    if len(searches) < 2 or len({h for h, _ in searches}) != len(searches):
-        return None
-    steps = []
-    for handle, text in searches:
-        if handle not in inventory or not text:
+    choices = {}
+    for handle, _ in searches:
+        if handle not in inventory:
             return None
         controls = [c for c in inventory[handle]["controls"]
                     if c.get("enabled", True) and not c.get("password", False)]
@@ -199,12 +182,8 @@ def ground_search_requests(request, inventory):
                    and c["name"].casefold() in {"search", "find"}]
         if len(fields) != 1 or len(buttons) != 1:
             return None
-        steps.extend([
-            {"handle": handle, "action": "focus", "name": "", "text": ""},
-            {"handle": handle, "action": "set_text", "name": fields[0]["name"], "text": text},
-            {"handle": handle, "action": "invoke", "name": buttons[0]["name"], "text": ""},
-            {"handle": handle, "action": "verify_text", "name": "", "text": text}])
-    return steps if validate_window_plan(steps, request, inventory) else None
+        choices[handle] = {"field": fields[0]["name"], "button": buttons[0]["name"]}
+    return selected_search_steps(searches, choices, inventory, request)
 
 
 def ground_field_requests(request, inventory):

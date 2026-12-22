@@ -115,3 +115,25 @@ def mentions(text: str, handle: int) -> bool:
     """Whether any control's name contains these words, anywhere in the window."""
     wanted = text.strip().casefold()
     return any(wanted in e.name.casefold() for e in read(handle) if e.name)
+
+
+def focused_text(limit: int = 2000) -> str:
+    """The words in the box the person is typing in, or "" when the window will not say. Password boxes give nothing."""
+    try:
+        ui, U, _ = _automation()
+        element = ui.GetFocusedElement()
+        if element.CurrentIsPassword:
+            return ""
+        for pattern, interface, read in ((U.UIA_ValuePatternId, U.IUIAutomationValuePattern,
+                                          lambda p: p.CurrentValue),
+                                         (U.UIA_TextPatternId, U.IUIAutomationTextPattern,
+                                          lambda p: p.DocumentRange.GetText(limit))):
+            try:
+                found = read(element.GetCurrentPattern(pattern).QueryInterface(interface))
+            except Exception:
+                continue
+            if found and found.strip():
+                return found.strip()[:limit]
+    except Exception:
+        pass
+    return ""

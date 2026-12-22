@@ -1,5 +1,7 @@
 """Build the separate application and vision payloads for the Windows installer."""
+import hashlib
 import importlib.metadata
+import shutil
 import sys
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -33,13 +35,22 @@ def package(directory: Path):
         app.write(Path(sys.base_prefix) / "LICENSE.txt", "licenses/Python.txt")
 
 
+VISION_SHA256 = "0fc98cd5dd8fd8fca9906efa88ca33ba2be0a5a5a518159eb04158ac169bb2eb"
+
+
 def package_vision(directory: Path):
-    bundle = directory / "Jarvis"
-    vision = bundle / "models/qwen3-vl-2b"
-    with ZipFile(directory / "Jarvis-Vision.zip", "w") as models:
-        for path in vision.glob("*.gguf"):
-            models.write(path, path.relative_to(bundle))
-        models.write(directory / "notices/Apache-2.0.txt", "licenses/Qwen-Apache-2.0.txt")
+    """Reuse the exact published archive. Never fetch models during packaging."""
+    archive = directory / "Jarvis-Vision.zip"
+    published = directory.parent / "v0.1.0" / archive.name
+    if not published.is_file():
+        published = archive
+    if not published.is_file():
+        raise FileNotFoundError("Supply the original v0.1.0 Jarvis-Vision.zip in the build directory")
+    with published.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != VISION_SHA256:
+            raise ValueError("The cached vision archive differs from the published v0.1.0 release")
+    if published.resolve() != archive.resolve():
+        shutil.copyfile(published, archive)
 
 
 if __name__ == "__main__":

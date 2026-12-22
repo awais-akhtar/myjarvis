@@ -51,7 +51,7 @@ def build(workspace, data_dir=None, stop=None, controls=None, local_vision=False
     host = HostActions(workspace, data_dir, stop)
     details, sorter = DetailsBook(data_dir or workspace), DownloadSorter()
     filler = FormFiller(controls, details)
-    s, i = STRING, INTEGER
+    s, i, b = STRING, INTEGER, BOOLEAN
     tools = {
         "list_windows": Tool("List visible desktop windows.", desktop.list_windows, {}),
         "active_window": Tool("Inspect the foreground window and its handle.", desktop.active_window, {}),
@@ -67,7 +67,7 @@ def build(workspace, data_dir=None, stop=None, controls=None, local_vision=False
             window_voice.window_state, {"action": s, "name": s}, ("action",),
             lambda args: args["action"] == "close"),
         "window_action": Tool(
-            "Focus, minimize, maximize, restore or close a window by handle.", desktop.window_action,
+            "Focus, minimize, maximize, restore, repaint or close a window by handle.", desktop.window_action,
             {"handle": i, "action": s}, ("handle", "action"),
             lambda args: not (controls.routine_enabled and args.get("action") == "focus")),
         "inspect_window": Tool(
@@ -152,8 +152,8 @@ def build(workspace, data_dir=None, stop=None, controls=None, local_vision=False
         "open_folder": Tool("Open Downloads, Documents, Desktop, Pictures, Music or Videos in File Explorer.",
                             system.open_folder, {"name": s}, ("name",), moving),
         "lock_screen": Tool("Lock the Windows session.", system.lock_screen, {}, approval=True),
-        "volume": Tool("Set Windows output volume from 0 to 100.", system.volume,
-                       {"level": i}, ("level",), True),
+        "volume": Tool("Set Windows output or one active app volume from 0 to 100.", system.volume,
+                       {"level": i, "app": s}, ("level",), True),
         "office_add_slide": Tool("Add a bulleted slide (points split by ;) to the open presentation.",
                                  office_edit.add_slide, {"title": s, "points": s}, ("title",), True),
         "office_restyle": Tool("Recolour the open presentation in a built-in style.",
@@ -230,6 +230,11 @@ def build(workspace, data_dir=None, stop=None, controls=None, local_vision=False
                              "click.", watches.watch,
                              {"text": s, "condition": s, "action": s, "minutes": i, "target": s}, ("text",),
                              lambda args: args.get("action") == "click"),
+        "watch_download": Tool("Notify when each active download finishes or stalls.", watches.watch_download,
+                               {"minutes": i}),
+        "watch_condition": Tool("Notify once within an hour when battery is above/below a percentage or idle "
+                                "time reaches a number of minutes.", watches.watch_condition,
+                                {"condition": s, "threshold": i}, ("condition", "threshold")),
         "list_watches": Tool("Say what is being watched for.", watches.list_watches, {}),
         "stop_watching": Tool("Stop all screen watching.", watches.stop_watching, {}),
         "research": Tool("Cited background on a topic from Wikipedia.", research.research,
@@ -242,11 +247,15 @@ def build(workspace, data_dir=None, stop=None, controls=None, local_vision=False
                              {"path": s, "text": s}, ("path", "text")),
         "count_words": Tool("Count the words in a document.", reader.count_words, {"path": s}, ("path",)),
         "undo": Tool("Undo the last things Jarvis changed that can be put back exactly (sound, brightness, theme, "
-                     "window positions, display mode, an empty new folder).", undo_log.undo, {"count": i}, (), True),
+                     "window positions, display mode, an empty new folder, typed words, scrolling, closed tabs). "
+                     "whole=true takes back everything the last order did.", undo_log.undo,
+                     {"count": i, "whole": b}, (), True),
         "macro_start": Tool("Start recording what Jarvis does.", macros.start, {}),
         "macro_stop": Tool("Stop recording and save it under a name.", macros.stop, {"name": s}, ()),
         "macro_run": Tool("Replay a saved recording; each step still asks approval.", macros.run, {"name": s},
                           ("name",)),
+        "macro_save_last": Tool("Save the last few things Jarvis did (count, or the whole last order) as a routine "
+                                "under a name.", macros.save_last, {"name": s, "count": i}, ("name",)),
         "macro_list": Tool("List saved recordings.", macros.list_macros, {}),
         "macro_delete": Tool("Delete a saved recording.", macros.delete, {"name": s}, ("name",), True),
         "save_detail": Tool("Save one personal detail (name, email, phone, address) for filling forms; never "
@@ -298,11 +307,15 @@ def build(workspace, data_dir=None, stop=None, controls=None, local_vision=False
                            popups.read_popup, {"handle": i, "app": s}, ()),
         "close_popup": Tool("Close a window's pop-up with a button that only declines or postpones.",
                             popups.close_popup, {"handle": i}, (), True),
-        "sound": Tool("Report the volume (get), or mute or unmute.", machine.sound, {"action": s}, ("action",),
+        "sound": Tool("Get, mute or unmute Windows audio or one active app by executable name.",
+                      machine.sound, {"action": s, "app": s}, ("action",),
                       lambda args: args.get("action") != "get"),
         "theme": Tool("Switch Windows to dark or light mode.", machine.theme, {"mode": s}, ("mode",), True),
+        "wifi_link": Tool("Read Windows Wi-Fi connectivity without making network requests.", machine.wifi_link, {}),
         "radio": Tool("Read Wi-Fi or Bluetooth, or set state on or off.", machine.radio, {"name": s, "state": s},
                       ("name",), lambda args: bool(args.get("state"))),
+        "power_plan": Tool("Say the Windows power plan in use, or switch to saver, balanced or performance.",
+                           machine.power_plan, {"plan": s}, (), lambda args: bool(args.get("plan"))),
         "display_mode": Tool("Extend or duplicate the display, or use one screen: main only or second only.",
                              machine.display_mode, {"mode": s}, ("mode",), True),
         "power": Tool("Sleep, shut down, restart, or cancel a pending shutdown.", machine.power, {"action": s},

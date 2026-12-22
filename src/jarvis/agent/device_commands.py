@@ -102,6 +102,14 @@ _RADIO = re.compile(r"(?:(?:turn|switch) (on|off)(?: the| my)? (wi-?fi|bluetooth
                     r"is(?: the| my)? (wi-?fi|bluetooth) (?:on|off))", re.I)
 
 
+_POWER_PLAN = re.compile(
+    r"(?:(?:switch|change|set|go) (?:to |(?:my |the )?power plan to )?(?:the )?"
+    r"(battery saver|power saver|saver|balanced|high performance|performance)(?: power)?(?: mode| plan)?|"
+    r"(?:what|which)(?:'s| is)? (?:power )?(?:plan|power plan|power mode)(?: am i on| is on| is in use)?)", re.I)
+_PLAN_WORDS = {"battery saver": "saver", "power saver": "saver", "saver": "saver", "balanced": "balanced",
+               "high performance": "performance", "performance": "performance"}
+
+
 def match_device(text: str) -> Call | None:
     if question := re.fullmatch(r"(?:look at|describe|check) (?:my |the )?screen[,:. ]+(?:and )?(.+)", text, re.I):
         return Call("direct", "describe_screen", {"question": question[1]})
@@ -121,6 +129,8 @@ def match_device(text: str) -> Call | None:
         if found[2]:  # turning one theme off means the other one
             mode = "light" if mode == "dark" else "dark"
         return Call("direct", "theme", {"mode": mode})
+    if found := _POWER_PLAN.fullmatch(text):
+        return Call("direct", "power_plan", {"plan": _PLAN_WORDS.get((found[1] or "").lower(), "")})
     if found := _RADIO.fullmatch(text):
         name = (found[2] or found[3] or found[5]).lower().replace("-", "")
         state = (found[1] or found[4] or "").lower()

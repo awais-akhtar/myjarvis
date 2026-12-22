@@ -61,6 +61,10 @@ def main():
         correct += ok
         print(f"{'PASS' if ok else 'MISS'} {sentence!r} -> {got!r}", flush=True)
     print(f"RESULT {spec}: {correct}/{len(CASES)} in {time.monotonic() - started:.0f}s", flush=True)
+    if agent.model._qwen:
+        agent.model._qwen.close()
+    if correct != len(CASES):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

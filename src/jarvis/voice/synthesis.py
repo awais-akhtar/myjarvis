@@ -180,14 +180,14 @@ def speak_interruptible(text: str, stop_event, on_stop=None) -> None:
 
 
 @contextlib.contextmanager
-def monitor_stop(stop_event, on_stop=None):
+def monitor_stop(stop_event, on_stop=None, on_correction=None):
     """Share the same interrupt listener across spoken replies and command execution."""
     from .recognition import listen_for_interrupt
     finished = threading.Event()
 
     def monitor():
         with contextlib.suppress(OSError, RuntimeError, ImportError):
-            transcript = listen_for_interrupt(stop_event, finished)
+            transcript = listen_for_interrupt(stop_event, finished, on_correction)
             if transcript and on_stop:
                 on_stop(transcript)
 

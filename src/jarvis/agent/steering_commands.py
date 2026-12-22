@@ -101,9 +101,12 @@ def _scroll(text: str) -> Call | None:
         return _call("steer_scroll", direction="stop") if "scrolling" in words or "scroll" in words else None
     small, big = bool(_SMALL.search(joined)), bool(_BIG.search(joined))
     again = bool({"more", "again", "keep"} & set(words))
-    if "scroll" not in words and not (small or again or (direction and big)):
+    scrolling = "scroll" in words or "scrolling" in words
+    # A bare "again" repeats whatever was last done, which is not always a scroll; "more" alone still scrolls.
+    keeps_going = bool({"more", "keep"} & set(words)) or ("again" in words and bool(direction))
+    if not scrolling and not (small or keeps_going or (direction and big)):
         return None
-    if "scroll" not in words and direction in {"left", "right"}:
+    if not scrolling and direction in {"left", "right"}:
         return None  # "a bit to the right" is about the pointer
     size = "small" if small else "big" if big else "same" if again else "normal"
     return _call("steer_scroll", direction=direction, amount=size)
@@ -122,6 +125,12 @@ def match_steering(text: str) -> Call | None:
         return None
     if call := _scroll(text):
         return call
+    if re.fullmatch(r"(?:send|post|submit|publish)(?: it| this| that| now|"
+                    r" the (?:message|email|mail|reply|post|form))*", text, re.I):
+        return _call("steer_send")
+    if found := re.fullmatch(r"(?:reply|respond|answer)(?: to (?:him|her|them|it|this|that|the (?:message|email|mail)|"
+                             r"[a-z]+))?(?: (?:saying|with|that|by saying))? (.+)", text, re.I):
+        return _call("steer_reply", text=found[1].strip(" '\""))
     if re.fullmatch(r"right[- ]?click(?: on)? (?:it|this|that|here)", text, re.I):
         return _call("mouse", action="right", target="")
     if re.fullmatch(r"(?:not that one,? )?the one (?:below|above|after|next to it)", text, re.I):

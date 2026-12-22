@@ -6,7 +6,7 @@ from .dialogs import dismiss_nag_screens, open_blank_file
 from .intents import requested_verbs
 from .observation import observe, requires_manual_handoff
 from .outcomes import HANDOFF_PREFIX, is_failure, was_refused
-from .planner import initial_plan, request_plan
+from .planner import InvalidPlan, initial_plan, request_plan
 
 RETRIES_PER_STEP = 1
 SETTLE_SECONDS = 4
@@ -21,10 +21,18 @@ class TaskRunner:
         self.agent = agent
 
     def run(self, request: str, steps=None) -> str:
+        with self.agent.takeover.watching():  # the person can take over between steps, not only during one
+            return self._run(request, steps)
+
+    def _run(self, request: str, steps=None) -> str:
         agent = self.agent
         agent.stop.check()
-        steps = steps or initial_plan(agent, request)
+        try:
+            steps = steps or initial_plan(agent, request)
+        except InvalidPlan as error:
+            return f"Task incomplete. {error}"
         queue, completed, notes = deque(steps), [], []
+        exhausted = set()
         retries = replans = 0
         before, blocked, closed = self._inspect(steps)
         if blocked:
@@ -33,10 +41,14 @@ class TaskRunner:
         while queue:
             agent.stop.check()
             step = queue[0]
+            key = " ".join(step.goal.casefold().split()).rstrip(".!")
+            if key in exhausted:
+                return self._summary(completed, "Task incomplete. The new plan repeated an exhausted step.")
             outcome = agent._run_single(step.goal, self._context(request, completed, notes, step))
             after, blocked, closed = self._inspect(list(queue)[1:])
             if blocked:
                 return blocked
+            outcome = agent.live.rescue(step.goal, outcome, after)
             if after:
                 notes = [f"New window appeared: {title!r}. Handle it before continuing."
                          for title in after.appeared_since(before)]
@@ -52,15 +64,21 @@ class TaskRunner:
                 queue.popleft()
                 retries = 0
                 continue
+            if getattr(agent, "risky", False) is True:
+                return self._summary(completed, outcome + " I stopped to avoid repeating a sensitive action.")
             if retries < RETRIES_PER_STEP:
                 retries += 1
                 notes.append(f"The previous attempt failed: {outcome}")
                 continue
+            exhausted.add(key)
             if replans >= MAX_REPLANS:
                 return self._summary(completed, outcome)
             replans += 1
-            revised = request_plan(agent, request, completed=completed, failure=outcome,
-                                   observation=after.describe() if after else "")
+            try:
+                revised = request_plan(agent, request, completed=completed, failure=outcome,
+                                       observation=after.describe() if after else "")
+            except InvalidPlan as error:
+                return self._summary(completed, f"Task incomplete. {error}")
             if not revised:
                 return self._summary(completed, outcome)
             queue, retries, notes = deque(revised), 0, []
@@ -114,6 +132,8 @@ class TaskRunner:
     @staticmethod
     def _context(request, completed, notes, step) -> str:
         lines = [f"Overall request: {request}"]
+        if groups := getattr(step, "groups", ()):
+            lines.append("Current group: " + " / ".join(groups))
         if completed:
             lines.append("Steps already completed:\n" + "\n".join(f"- {c}" for c in completed))
         lines.append(f"Current step: {step.goal}")

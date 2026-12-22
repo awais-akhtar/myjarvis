@@ -4,7 +4,7 @@ FAILURE_PREFIXES = ("Task incomplete", "Stopped", "Action declined")
 HANDOFF_PREFIX = "Manual action needed"
 DECLINED_ANSWER = "Stopped because an action was declined."
 # The user or their permissions said no, so asking again or trying another way would override them.
-REFUSALS = (DECLINED_ANSWER, "User declined action", "Blocked by your permissions")
+REFUSALS = (DECLINED_ANSWER, "User declined action", "Blocked by your permissions", "Restart declined.")
 
 
 def is_failure(outcome: str) -> bool:

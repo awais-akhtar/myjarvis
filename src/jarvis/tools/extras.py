@@ -152,8 +152,9 @@ class Extras:
             "permissions": Tool("Show or change permissions: show, tier, deny_app, allow_app, disable, enable.",
                                 spoken(self.policy.permissions), {"action": s, "value": s}, ("action",),
                                 self.policy.loosens),
-            "proactive_tips": Tool("Turn proactive tips on, off or status.", spoken(self.tips.proactive_tips),
-                                   {"action": s}),
+            "proactive_tips": Tool(
+                "Proactive tips and habits: on, off, status, usual (what is normally opened now) or forget.",
+                spoken(self.tips.proactive_tips), {"action": s}, (), lambda args: args.get("action") == "forget"),
             "add_task": Tool("Add a task; due like 'friday'.", p.add_task,
                              {"title": s, "due": s, "priority": s}, ("title",)),
             "list_tasks": Tool("List open tasks.", p.list_tasks, {}),

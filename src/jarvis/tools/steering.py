@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .base import Tool
+from .writing import CHATS
 
 NOTCHES = {"small": 1, "normal": 4, "big": 12}
 MAX_TABS = 20
@@ -24,6 +25,8 @@ BIG_AREA = 8000  # thumbnails, cards and buttons; smaller things are only counte
 ROW_BAND = 24
 SHORT_NAME = 40
 SETTLE_SECONDS = 0.8
+SEND_NAMES = frozenset({"send", "send message", "send email", "send now", "post", "submit", "publish"})
+MAIL = re.compile(r"outlook|gmail|inbox|\bmail\b|new message|compose", re.I)
 BACK_SECONDS = 120  # later than this, going back could undo the person's own work
 ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "last": -1}
 EDGES = ("right", "left", "top", "bottom")
@@ -362,7 +365,16 @@ class Steering:
         self.mouse.wheel(direction, NOTCHES[size])
         self._forget()  # the choices are no longer where they were seen
         self.direction, self.size = direction, size
-        return _result(f"Scrolled {direction}{' a little' if size == 'small' else ' a lot' if size == 'big' else ''}.")
+        said = f"Scrolled {direction}{' a little' if size == 'small' else ' a lot' if size == 'big' else ''}."
+        return {**_result(said), "direction": direction, "notches": NOTCHES[size]}
+
+    def undo_step(self, args, result):
+        """Scrolling back the same distance, as far as the page allows."""
+        if not (isinstance(result, dict) and result.get("notches")):
+            return None
+        back = {"up": "down", "down": "up", "left": "right", "right": "left"}[result["direction"]]
+        return (f"the scroll {result['direction']} (as far as the page allows)",
+                lambda: self.mouse.wheel(back, result["notches"]) or False)
 
     # ---- clicking by words
     def click(self, text: str, tab: bool = False):
@@ -594,6 +606,50 @@ class Steering:
         self._forget()  # another page is on its way
         return _result(f"Typed {url}.")
 
+    def _sender(self, handle: int, title: str):
+        """The one Send button on screen, or the key that sends in this kind of window."""
+        buttons = [i for i in self.screen.find("send", handle, title)
+                   if not forbidden(i) and _norm(i.name) in SEND_NAMES]
+        if len(buttons) > 1:
+            return None, "I see more than one Send button."
+        if buttons:
+            return buttons[0], ""
+        if CHATS.search(title):
+            return "enter", ""
+        if is_browser(title) or MAIL.search(title):
+            return "ctrl+enter", ""
+        return None, "I do not see how to send here."
+
+    def send(self):
+        """Send what is written in the window in front. The agent has already read it back and heard a yes."""
+        handle, title = self._front()
+        how, problem = self._sender(handle, title)
+        if how is None:
+            return _no(problem)
+        if isinstance(how, Item):
+            return self._click(how, handle, title, "Sent.")
+        self.keys.press(handle, how)
+        return _result("Sent.")
+
+    def reply(self, text: str):
+        """Open a reply if the window has a Reply button, type the words into it, and leave sending to the person."""
+        handle, title = self._front()
+        if not text.strip():
+            return _no("What should the reply say?")
+        buttons = [i for i in self.screen.find("reply", handle, title) if not forbidden(i)
+                   and _norm(i.name) == "reply"]
+        if len(buttons) > 1:
+            return _no("I see more than one Reply button. Say which message, or click it yourself.")
+        if buttons:
+            done = self._click(buttons[0], handle, title, "Opened the reply.")
+            if not done["verified"]:
+                return done
+            self.sleep(SETTLE_SECONDS)
+        elif not CHATS.search(title):
+            return _no("I do not see a Reply button here.")
+        self.keys.type(handle, text.strip())
+        return {**_result("Drafted a reply."), "await_send": True}
+
     def enter(self, browser: bool = False):
         handle, title = self._front()
         if browser and not is_browser(title):
@@ -679,6 +735,10 @@ class Steering:
                                            {"name": text}, ("name",)),
             "steer_type_url": Tool("Type a site's web address into the front browser.", self.type_url,
                                    {"site": text}, ("site",)),
+            "steer_send": Tool("Send the message or form in front: its Send button, or Enter or Ctrl+Enter.",
+                               self.send, {}),
+            "steer_reply": Tool("Open a reply to the message in front and type these words, without sending.",
+                                self.reply, {"text": text}, ("text",)),
             "steer_enter": Tool("Press Enter; browser=true makes sure a browser gets it.", self.enter,
                                 {"browser": flag}),
             "steer_tab": Tool("Go to a tab by name; mine=true means a browser tab.", self.tab,
@@ -687,5 +747,6 @@ class Steering:
         }
 
 
-ACTIONS = frozenset({"steer_key", "steer_scroll", "steer_click", "steer_pick", "steer_this", "steer_profile",
+ACTIONS = frozenset({"steer_send", "steer_reply", "steer_key", "steer_scroll", "steer_click", "steer_pick",
+                     "steer_this", "steer_profile",
                      "steer_type_url", "steer_enter", "steer_tab", "steer_window"})

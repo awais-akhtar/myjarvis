@@ -14,6 +14,7 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import NamedTuple
 
+from ..agent.everyday_tools import SAVES
 from .skillpack import ACTIONS as SKILL_ACTIONS
 
 HISTORY = 20
@@ -31,6 +32,7 @@ IRREVERSIBLE = {
     "save_screenshot": "a picture was saved", "run_command": "a command was run", "power": "the power state changed",
     "lock_screen": "the screen was locked", "clipboard": "the clipboard was changed",
     **dict.fromkeys(SKILL_ACTIONS, "that skill changed something"),
+    **dict.fromkeys(SAVES, "it was saved to your lists; say remove and the entry to take it out"),
     "input_action": "text was typed or clicked", "press_key": "keys were pressed",
     "control_action": "a control was used",
     "office_add_slide": "the open Office file was edited", "office_restyle": "the open Office file was edited",
@@ -44,6 +46,12 @@ IRREVERSIBLE = {
     "screen_click": "something was clicked", "locate_click": "something was clicked",
     "point_at": "something was clicked", "drag_text": "something was dragged",
     "click_number": "something was clicked",
+    "edit_text": "text was edited; press Ctrl+Z in that window to take it back",
+    "delete_typed": "the words I typed were erased", "save_file": "a file was saved",
+    "steer_click": "something was clicked", "steer_pick": "something was clicked",
+    "steer_this": "something was clicked",
+    "steer_send": "a message was sent", "steer_reply": "a reply was typed and may have been sent",
+    "steer_key": "keys were pressed", "steer_enter": "Enter was pressed",
 }
 SW_MAXIMIZE, SW_MINIMIZE = 3, 6
 
@@ -52,10 +60,13 @@ class Step(NamedTuple):
     label: str
     restore: Callable | None  # None means this change cannot be reversed
     reason: str = ""
+    turn: int = 0  # which spoken order made the change, so that "undo all of that" can take a whole chain back
 
 
 def _changes_nothing(name: str, args: dict) -> bool:
     """Reading, pointing and previewing forms of tools that otherwise change something."""
+    if name == "text_help":
+        return not args.get("replace")  # only the clipboard changes, and that holds the answer
     if name == "office_slide":
         return args.get("action") not in {"duplicate", "retitle", "move"}
     if name == "office_range":
@@ -79,6 +90,11 @@ def _sound_state() -> dict:
 
 def _restore_sound(state: dict) -> bool:
     from . import machine
+    if "app" in state:
+        volume = machine.app_mixer(state["app"], state["instance"]).SimpleAudioVolume
+        volume.SetMasterVolume(state["level"] / 100, None)
+        volume.SetMute(state["muted"], None)
+        return bool(volume.GetMute()) == state["muted"] and abs(volume.GetMasterVolume() * 100 - state["level"]) < 1
     endpoint = machine._endpoint()
     endpoint.SetMasterVolumeLevelScalar(state["level"] / 100, None)
     endpoint.SetMute(state["muted"], None)
@@ -198,18 +214,27 @@ def _remove_empty_folder(path: Path) -> bool:
 
 def _capture(name: str, args: dict):
     """The state that ``name`` is about to change, or SKIP when the call changes nothing."""
+    if name in {"sound", "volume"} and args.get("app") and args.get("action") != "get":
+        from . import machine
+        session = machine.app_mixer(args["app"])
+        volume = session.SimpleAudioVolume
+        return {"app": args["app"], "instance": session.InstanceIdentifier,
+                "muted": bool(volume.GetMute()), "level": round(volume.GetMasterVolume() * 100)}
     if name in {"sound", "volume"} or (name == "media_key" and args.get("key") in VOLUME_KEYS):
         return SKIP if args.get("action") == "get" else _sound_state()
     if name == "brightness":
         return SKIP if args.get("action") == "get" else _brightness_state()
     if name == "theme":
         return _theme_state()
+    if name == "power_plan":
+        from . import machine
+        return machine.active_power_plan() if args.get("plan") else SKIP
     if name == "display_mode":
         return _display_mode_guess()
     if name == "new_folder":
         return _folder_listing()
     if name == "window_action":
-        if args.get("action") == "focus":
+        if args.get("action") in {"focus", "repaint"}:
             return SKIP
         return _window_states([args["handle"]]) if args.get("action") in REVERSIBLE_WINDOW_ACTIONS else None
     if name == "window_state":
@@ -238,6 +263,9 @@ def _step(name: str, args: dict, state, result) -> Step:
         return Step(f"brightness ({state} percent)", lambda: _restore_brightness(state))
     if name == "theme":
         return Step("the colour theme", lambda: _restore_theme(state))
+    if name == "power_plan":
+        from . import machine
+        return Step("the power plan", lambda: machine.restore_power_plan(state))
     if name == "display_mode":
         return Step(f"the display mode ({state}, as far as I can tell)", lambda: _restore_display(state))
     if name == "new_folder":
@@ -267,6 +295,16 @@ class UndoLog:
         self._steps: deque[Step] = deque(maxlen=history)
         self._pending: tuple[str, object] | None = None
         self._lock = threading.Lock()
+        self._makers: dict[str, Callable] = {}  # tools that know how to take their own change back
+        self.turn = 0
+
+    def register(self, names, maker: Callable):
+        """``maker(args, result)`` returns (label, restore) for a change that has just happened, or None."""
+        for name in names:
+            self._makers[name] = maker
+
+    def new_turn(self):
+        self.turn += 1
 
     def before(self, name: str, args: dict):
         """Call just before a tool runs. Never raises: a state that cannot be read makes the change not undoable."""
@@ -275,6 +313,10 @@ class UndoLog:
         if _changes_nothing(name, args):
             with self._lock:
                 self._pending = None
+            return
+        if name in self._makers:
+            with self._lock:
+                self._pending = (name, SKIP)
             return
         if name in IRREVERSIBLE:
             state = SKIP  # nothing to read; the step recorded afterwards is a marker
@@ -295,17 +337,28 @@ class UndoLog:
         if isinstance(result, dict) and result.get("error"):
             return
         try:
-            if name in IRREVERSIBLE:
+            if name in self._makers:
+                made = self._makers[name](args, result)
+                if made is None:
+                    return
+                step = Step(made[0], made[1])
+            elif name in IRREVERSIBLE:
                 step = Step(name.replace("_", " "), None, IRREVERSIBLE[name])
             else:
                 step = _step(name, args, pending[1], result)
         except Exception:
             step = Step(name.replace("_", " "), None, "I could not keep what it was before")
         with self._lock:
-            self._steps.append(step)
+            self._steps.append(step._replace(turn=self.turn))
 
-    def undo(self, count: int = 1):
-        """Reverse the last ``count`` changes, newest first, and say plainly what was and was not put back."""
+    def undo(self, count: int = 1, whole: bool = False):
+        """Reverse the last ``count`` changes, newest first, and say plainly what was and was not put back.
+
+        With ``whole``, everything the latest spoken order changed is taken back, which is a whole chain."""
+        if whole:
+            with self._lock:
+                latest = self._steps[-1].turn if self._steps else 0
+                count = sum(1 for step in self._steps if step.turn == latest) if self._steps else 1
         count = min(max(int(count), 1), MAX_UNDO)
         done, notes, failed = [], [], False
         for _ in range(count):
@@ -327,6 +380,19 @@ class UndoLog:
         say = (f"Undone: {', '.join(done)}. " if done else "") + " ".join(notes)
         return {"undone": len(done), "say": say.strip(), "verified": bool(done) and not failed and not notes
                 and not any("not confirmed" in label for label in done)}
+
+    def rollback_turn(self, turn):
+        """Only undo the current transaction. A failed first action must leave older history intact."""
+        with self._lock:
+            if self.turn != turn or not self._steps or self._steps[-1].turn != turn:
+                return ""
+        return self.undo(whole=True)["say"]
+
+    def undo_previous_order(self):
+        """Take back what the order before the current one changed, and nothing older; a no-op if it changed nothing."""
+        with self._lock:
+            changed = bool(self._steps) and self._steps[-1].turn == self.turn - 1
+        return self.undo(whole=True) if changed else {"undone": 0, "say": "", "verified": True}
 
     def __len__(self) -> int:
         return len(self._steps)

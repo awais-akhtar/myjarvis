@@ -1,3 +1,4 @@
+
 """Desktop dashboard. All execution remains in DesktopApp and its command router."""
 import os
 import tkinter as tk
@@ -9,6 +10,10 @@ from .voice_orb import VoiceOrb
 BG, PANEL, FIELD = "#080e19", "#101827", "#1b2940"
 INK, MUTED, MINT = "#eff5ff", "#a3b5cf", "#66efcf"
 EXAMPLES = {
+    "Solve": ("Help me solve why my video calls keep freezing", "Fix my audio", "Fix my screen is too dim",
+              "Diagnose my PC", "Solve it yourself", "Resume my case", "Forget my case"),
+    "Desktop": ("Float this window", "Magnify my cursor", "Freeze the lens", "Read the lens color",
+                "Resume the lens", "Close the floating preview"),
     "Word": ("Design this document in corporate style", "Insert a table with 4 rows and 3 columns",
              "Export the document as Report.pdf"),
     "Excel": ("Turn the selection into a table", "Make a line chart from A1 to B8 titled Sales",
@@ -109,7 +114,7 @@ def build(app, pauses):
     app.entry = tk.Entry(bottom, bg=FIELD, fg=INK, insertbackground=MINT, relief="flat")
     app.entry.pack(fill="both", expand=True, ipady=8)
     app.entry.bind("<Return>", lambda _: app.submit())
-    for page, title in ((work, "Document workspace"), (core, "AI Core"), (voice, "Voice"),
+    for page, title in ((work, "Workspace"), (core, "AI Core"), (voice, "Voice"),
                         (settings, "Settings")):
         label(page, title, INK, 24, True).pack(anchor="w", pady=(6, 12))
     label(work, "Select a command to edit it before sending.", MUTED).pack(anchor="w")
@@ -127,7 +132,7 @@ def build(app, pauses):
 
     for key in EXAMPLES:
         button(choices, key, lambda k=key: show_examples(k)).pack(side="left", padx=(0, 6))
-    show_examples("Word")
+    show_examples("Desktop")
     for title, detail in (("Provider", app.settings.provider), ("Active model", app.settings.model),
                           ("Speech recognition", "Whisper  ·  English"), ("Model configuration",
                            "JARVIS_PROVIDER and JARVIS_MODEL apply on restart.")):

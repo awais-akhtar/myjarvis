@@ -73,7 +73,7 @@ _WAIT = re.compile(rf"(?:wait|pause|hold on)(?: for)? {_COUNT}(?: more)? (second
 # Said on its own, this repeats whatever was last carried out.
 AGAIN = re.compile(r"(?:(?:ok(?:ay)?|and|now)[, ]+)?"
                    r"(?:do (?:that|it)(?: (?:one )?more time| again)|repeat (?:that|it|the last (?:one|order|command))|"
-                   r"same again|one more time)(?: please)?", re.I)
+                   r"same again|one more time|once more|again)(?: please)?", re.I)
 
 
 def _number(word: str) -> int:

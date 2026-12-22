@@ -13,13 +13,15 @@ from .base import Tool
 from .extras import Extras
 
 MAX_COUNT = 20
+TYPING_TOOLS = ("write_text", "write_line", "new_line", "blank_lines", "press_tab", "add_space", "compose_text")
 MAX_TEXT = 4000
 COMPOSE_SECONDS = 60
 SAVE_WAIT_SECONDS = 1.5
 # Windows where Enter sends a message or runs a command.
-_ENTER_ACTS = re.compile(r"whatsapp|telegram|discord|slack|teams|messenger|signal|skype|\bchat\b|powershell|"
-                         r"command prompt|cmd\.exe|terminal|mingw|git bash|\bbash\b|ubuntu|\bwsl\b|chatgpt|\bclaude\b|"
-                         r"copilot|gemini", re.I)
+CHATS = re.compile(r"whatsapp|telegram|discord|slack|teams|messenger|signal|skype|\bchat\b|chatgpt|\bclaude\b|"
+                   r"copilot|gemini", re.I)
+_ENTER_ACTS = re.compile(CHATS.pattern + r"|powershell|command prompt|cmd\.exe|terminal|mingw|git bash|\bbash\b|"
+                         r"ubuntu|\bwsl\b", re.I)
 _PREAMBLE = re.compile(r"(?:sure|certainly|of course|absolutely|okay|ok)\b.{0,100}[:!.]|"
                        r"(?:here(?:'s| is| are)|below is)\b.{0,100}:", re.I)
 _CLOSER = re.compile(r"(?:let me know|i hope this helps|feel free to)\b.*", re.I)
@@ -286,6 +288,22 @@ class Writer:
     def forget(self):
         """The text was changed some other way, so what was typed can no longer be erased by counting."""
         self._last = None
+
+    def undo_step(self, args, result):
+        """How to take back what a typing tool has just typed, or None when it typed nothing."""
+        last = dict(self._last or {})
+        if not last or not (isinstance(result, dict) and result.get("verified")):
+            return None
+
+        def restore():
+            window = self._window()
+            if window["handle"] != last["handle"] or _bare(window["title"]) != last["title"]:
+                raise RuntimeError("that window is not in front any more")
+            self._erase_keys(window["handle"], len(last["text"]), *self._events)
+            self._last = None
+            return True
+        size = len(last["text"])
+        return (f"the {size} character{'s' if size != 1 else ''} I typed", restore)
 
     def delete_typed(self):
         def action():

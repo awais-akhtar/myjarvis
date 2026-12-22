@@ -13,6 +13,7 @@ from support import wait_for
 from jarvis.tools import desktop
 from jarvis.tools.control_session import ControlSession
 from jarvis.tools.screen import ScreenSession
+from jarvis.tools.watchers import WatchBoard
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -51,7 +52,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=work) as temp:
         try:
             for index in range(2):
-                title = f"Jarvis E2E {uuid4().hex[:8]} {index}"
+                title = f"Desktop acceptance test {uuid4().hex[:8]} {index}"
                 state = Path(temp) / f"state-{index}.json"
                 proc = subprocess.Popen(
                     ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
@@ -85,6 +86,19 @@ def main():
             screen = ScreenSession(controls)
             snap = screen.capture()
             assert snap["width"] > 0 and snap["active_window"]["handle"] == first
+            notices = []
+            board = WatchBoard(notify=lambda text, title: notices.append(text))
+            try:
+                board.watch("lighthouse")
+                controls.act(target(controls, first, "Search", "Edit"), "set_text", "lighthouse")
+                controls.act(target(controls, first, "Find", "Button"), "invoke")
+                wait_for(lambda: notices, timeout=12)
+                assert "appeared" in notices[0], notices
+                snap = screen.capture()
+                assert snap["changes"]["bounds"] and snap["changes"]["pixels"] > 30
+                print("PASS screen changes and conditional notification", flush=True)
+            finally:
+                board.stop_watching()
             ref = target(controls, first, "Find", "Button")
             wrapper = controls.targets[ref].wrapper
             rect = wrapper.rectangle()
@@ -108,7 +122,8 @@ def main():
                 from jarvis.app.factory import create_agent
                 from jarvis.config import Settings
 
-                agent = create_agent(Settings.load(), lambda *_: False)
+                agent = create_agent(Settings(provider="qwen", model="qwen3-vl-2b", base_url="",
+                                              data_dir=Path(temp), workspace=Path(temp)), lambda *_: False)
                 tools = agent.tools
                 allowed_handles = set(handles)
                 trace = []
@@ -135,6 +150,9 @@ def main():
                     return desktop.window_action(handle, action)
 
                 agent.tools = {
+                    "active_window": replace(tools["active_window"], function=lambda: (
+                        active if (active := desktop.active_window())["handle"] in allowed_handles
+                        else {"error": "Outside test fixture"})),
                     "list_windows": replace(tools["list_windows"], function=lambda: [
                         w for w in desktop.list_windows() if w["handle"] in allowed_handles]),
                     "inspect_window": replace(tools["inspect_window"], function=observe),
@@ -206,14 +224,15 @@ def main():
                         "and click 'Find' and verify 'autonomous report'. "
                         f"in window {second} set 'second report' in 'Search' field "
                         "and click 'Find' and verify 'second report'.")
+                    assert "Verified" in answer, answer
                     wait_for(state.exists)
                     wait_for(second_state.exists)
                     assert json.loads(state.read_text(encoding="utf-8-sig"))["result"] == "Found: autonomous report"
                     assert json.loads(second_state.read_text(encoding="utf-8-sig"))["result"] == "Found: second report"
-                    assert answer.count("Verified") >= 1, answer
                     print("PASS generic quoted-control request", flush=True)
                 if args.selected_controls:
                     trace.clear()
+                    agent.macros.start()
                     state.unlink(missing_ok=True)
                     second_state = Path(temp) / "state-1.json"
                     second_state.unlink(missing_ok=True)
@@ -227,7 +246,26 @@ def main():
                     assert json.loads(state.read_text(encoding="utf-8-sig"))["result"] == "Found: autonomous report"
                     assert json.loads(second_state.read_text(encoding="utf-8-sig"))["result"] == "Found: second report"
                     assert "Verified" in answer, answer
-                    print("PASS local model selected controls in two windows", flush=True)
+                    print("PASS verified search controls in two windows", flush=True)
+                    agent.macros.stop("two searches")
+                    assert "effect unknown" in agent.run("preview routine two searches")
+                    state.unlink()
+                    second_state.unlink()
+                    replay = agent.macros.run("two searches")
+                    assert replay["verified"], replay
+                    for path, query in ((state, "autonomous report"), (second_state, "second report")):
+                        wait_for(path.exists)
+                        assert json.loads(path.read_text(encoding="utf-8-sig"))["result"] == "Found: " + query
+                    print("PASS saved and replayed a two-window routine", flush=True)
+                    memory = agent.extras.memory
+                    memory.start(thread=False)
+                    try:
+                        assert desktop.active_window()["handle"] == second
+                        assert memory.sample()
+                        assert "second report" in str(memory.search("second report")).lower()
+                        print("PASS opt-in screen recall on a disposable window", flush=True)
+                    finally:
+                        memory.stop()
                 if vision:
                     vision.close()
             print("Desktop fixture tests passed.", flush=True)

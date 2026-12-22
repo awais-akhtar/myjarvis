@@ -24,6 +24,9 @@ class ScreenSession:
         image = pyautogui.screenshot()
         if desktop.active_window()["handle"] != active["handle"]:
             raise ValueError("The active window changed during capture. Capture again.")
+        changes = None
+        if self.image is not None and active["handle"] == self.handle and image.size == self.size:
+            changes = self._changes(self.image, image)
         buffer = io.BytesIO()
         image.save(buffer, format="PNG")
         self.revision += 1
@@ -32,7 +35,7 @@ class ScreenSession:
         self.size = image.size
         self.image = image
         return {"image": base64.b64encode(buffer.getvalue()).decode(), "snapshot": self.snapshot,
-                "width": image.width, "height": image.height, "active_window": active}
+                "width": image.width, "height": image.height, "active_window": active, "changes": changes}
 
     def requires_approval(self, arguments):
         safe_labels = {"search", "find", "back", "previous"}
@@ -108,12 +111,23 @@ class ScreenSession:
         return title.value
 
     @staticmethod
+    def _changes(before, after, ignore=None):
+        """Localize changed pixels in matching frames. A difference alone cannot establish task success."""
+        from PIL import ImageChops, ImageDraw
+        diff = ImageChops.difference(before.convert("RGB"), after.convert("RGB"))
+        red, green, blue = diff.split()
+        mask = ImageChops.lighter(red, ImageChops.lighter(green, blue)).point([0] * 20 + [255] * 236)
+        if ignore:
+            x, y = ignore
+            ImageDraw.Draw(mask).rectangle((x - 10, y - 10, x + 10, y + 10), fill=0)
+        return {"bounds": mask.getbbox(), "pixels": mask.histogram()[255]}
+
+    @staticmethod
     def _visual_change(previous, handle, x, y):
         """Measure foreground changes after a click without exposing new screenshots."""
         from ctypes import wintypes
 
         import pyautogui
-        from PIL import ImageChops
         rect = wintypes.RECT()
         user32 = ctypes.windll.user32
         user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
@@ -129,13 +143,8 @@ class ScreenSession:
             if desktop.active_window()["handle"] != handle:
                 return True
             after = pyautogui.screenshot().crop(box).convert("RGB")
-            diff = ImageChops.difference(before, after).convert("L")
-            # Ignore the pointer and its immediate hover effect.
-            from PIL import ImageDraw
-            ImageDraw.Draw(diff).rectangle(
-                (x - box[0] - 10, y - box[1] - 10, x - box[0] + 10, y - box[1] + 10), fill=0)
-            histogram = diff.histogram()
-            if sum(histogram[20:]) >= max(30, before.width * before.height * 0.001):
+            delta = ScreenSession._changes(before, after, (x - box[0], y - box[1]))
+            if delta["pixels"] >= max(30, before.width * before.height * 0.001):
                 return True
             if time.monotonic() >= deadline:
                 return False

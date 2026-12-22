@@ -38,6 +38,8 @@ def model_picks(**arguments):
 
 class SentenceCleanupTests(unittest.TestCase):
     def test_natural_wording_reaches_the_same_commands(self):
+        self.assertEqual(key_phrase(strip_address("take me back to the previous page")), "alt+left")
+        self.assertEqual(strip_address("which day of the week are we on"), "what day is it")
         for spoken, key in {"I want you to open a new tab": "ctrl+t", "could you please reload the page": "f5",
                             "go ahead and save this": "ctrl+s", "let's zoom in a bit": "ctrl+plus",
                             "I'd like you to scroll down a little": "pagedown", "make it bigger": "ctrl+plus"}.items():

@@ -66,7 +66,7 @@ class SystemCommandTests(unittest.TestCase):
                 self.assertEqual((call.name, call.arguments), (tool, arguments))
 
     def test_text_reaches_powershell_only_through_the_environment(self):
-        with patch("subprocess.run") as run:
+        with patch("jarvis.tools.child_process.run") as run:
             run.return_value.returncode, run.return_value.stdout = 0, "x"
             system.clipboard("set", "'; Remove-Item C:\\* #")
         script = run.call_args_list[0].args[0][-1]

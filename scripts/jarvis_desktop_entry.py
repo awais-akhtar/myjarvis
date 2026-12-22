@@ -13,7 +13,7 @@ from jarvis.app.desktop_app import main
 # Imported only when a command first needs them, so the bundle check loads each one.
 LAZY_MODULES = ("comtypes.client", "comtypes.stream", "llama_cpp", "playwright.sync_api", "psutil", "pyautogui",
                 "pycaw.pycaw", "pythoncom", "pywinauto", "sounddevice", "vosk", "win32com.client",
-                "jarvis.tools.labels", "jarvis.tools.ripple")
+                "jarvis.tools.labels", "jarvis.tools.ripple", "jarvis.tools.highlight")
 
 
 def prepare_process():
@@ -67,6 +67,9 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["--ripple"]:
         from jarvis.tools.ripple import show
         show(int(sys.argv[2]), int(sys.argv[3]))
+    elif sys.argv[1:2] == ["--highlight"]:
+        from jarvis.tools.highlight import show
+        show(*map(int, sys.argv[2:6]), *sys.argv[6:7])
     elif "--self-check" in sys.argv[1:]:
         try:
             self_check("--models" in sys.argv)

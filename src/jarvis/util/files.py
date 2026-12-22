@@ -5,6 +5,8 @@ import os
 import stat
 from pathlib import Path
 
+PARTIAL = frozenset({".crdownload", ".part", ".tmp", ".download", ".partial", ".opdownload"})
+
 
 def is_link(path: str | os.PathLike[str]) -> bool:
     """Whether ``path`` is a symbolic link, junction or other reparse point leading elsewhere.

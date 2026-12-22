@@ -118,6 +118,53 @@ class FocusTests(unittest.TestCase):
 
 
 class BackgroundTests(Folder):
+    def test_download_watch_checks_the_final_file(self):
+        folder = self.dir / "Downloads"
+        folder.mkdir()
+        partial = folder / "test.pdf.crdownload"
+        partial.write_bytes(b"sample")
+        done = threading.Event()
+        messages = []
+
+        def notify(message, title):
+            messages.append(message)
+            done.set()
+
+        board = WatchBoard(notify=notify)
+        with patch.object(Path, "home", return_value=self.dir), patch("jarvis.tools.watchers.POLL_SECONDS", .02):
+            board.watch_download()
+            partial.rename(folder / "test.pdf")
+            self.assertTrue(done.wait(2))
+        self.assertIn("completed file", messages[0])
+        self.assertEqual(board.list_watches()["count"], 0)
+
+    def test_several_downloads_are_each_watched_and_each_message_names_its_file(self):
+        folder = self.dir / "Downloads"
+        folder.mkdir()
+        first, second = folder / "a.pdf.crdownload", folder / "b.zip.crdownload"
+        first.write_bytes(b"a")
+        second.write_bytes(b"b")
+        messages, enough = [], threading.Event()
+
+        def notify(message, title):
+            messages.append(message)
+            if len(messages) == 2:
+                enough.set()
+
+        board = WatchBoard(notify=notify)
+        with patch.object(Path, "home", return_value=self.dir), patch("jarvis.tools.watchers.POLL_SECONDS", .02):
+            found = board.watch_download()
+            self.assertEqual(len(found["numbers"]), 2)
+            first.rename(folder / "a.pdf")
+            second.rename(folder / "b.zip")
+            self.assertTrue(enough.wait(2))
+        self.assertEqual(sorted(m.split(":")[0] for m in messages), ["a.pdf", "b.zip"])
+
+    def test_no_download_in_progress_is_said_not_watched(self):
+        (self.dir / "Downloads").mkdir()
+        with patch.object(Path, "home", return_value=self.dir), self.assertRaises(ValueError):
+            WatchBoard(notify=MagicMock()).watch_download()
+
     def test_restart_while_the_old_thread_is_still_busy_starts_a_new_one(self):
         release, busy = threading.Event(), threading.Event()
 

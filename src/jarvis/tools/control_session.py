@@ -36,6 +36,7 @@ class ControlSession:
         self.targets = {}
         self.routine_enabled = False
         self.pointer = None  # callable(x, y) that glides the visible pointer; None leaves the mouse alone
+        self.highlight = None  # callable(left, top, right, bottom, name) that outlines the control about to be used
 
     def requires_named_approval(self, arguments):
         if not self.routine_enabled:
@@ -229,6 +230,8 @@ class ControlSession:
         try:
             rect = target.wrapper.rectangle()
             if rect.width() > 0 and rect.height() > 0:
+                if self.highlight is not None:
+                    self.highlight(rect.left, rect.top, rect.right, rect.bottom, target.name)
                 self.pointer((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
         except (AttributeError, OSError, ValueError, RuntimeError, TypeError):
             pass

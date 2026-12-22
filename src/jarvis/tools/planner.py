@@ -189,7 +189,7 @@ class Planner:
         if not rows:
             return {"say": "Nothing is coming up in the next two months.", "verified": True}
         start, event = rows[0]
-        return {"say": f"Next: {event['title']} {start:%A %d %B} at {start:%H:%M}"
+        return {"title": event["title"], "say": f"Next: {event['title']} {start:%A %d %B} at {start:%H:%M}"
                        + (f", {event['place']}" if event.get("place") else "") + ".", "verified": True}
 
     def week_summary(self):

@@ -11,6 +11,7 @@ import re
 import time
 from pathlib import Path
 
+from ..util.files import PARTIAL
 from . import desktop
 
 # --- saved details ---------------------------------------------------------------------------------------------
@@ -250,7 +251,6 @@ CATEGORIES = {
     "Audio": "mp3 wav flac aac ogg m4a wma",
 }
 FOLDER_OF = {f".{ext}": folder for folder, exts in CATEGORIES.items() for ext in exts.split()}
-PARTIAL = {".crdownload", ".part", ".tmp", ".download", ".partial", ".opdownload"}
 MANIFEST = ".jarvis-sort-manifest.json"
 RECENT_SECONDS, MAX_FILES = 120, 500
 

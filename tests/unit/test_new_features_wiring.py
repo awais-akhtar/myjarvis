@@ -45,8 +45,8 @@ class PhraseTests(unittest.TestCase):
 
 class WatchTests(unittest.TestCase):
     def setUp(self):
-        for target in ("jarvis.tools.watchers.reading._target", "jarvis.tools.watchers.desktop.window_action"):
-            patcher = unittest.mock.patch(target, return_value=7)
+        for target, result in (("reading._target", 7), ("desktop.active_window", {"handle": 7})):
+            patcher = unittest.mock.patch("jarvis.tools.watchers." + target, return_value=result)
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -67,10 +67,17 @@ class WatchTests(unittest.TestCase):
             board.watch("Download complete")
             self.wait(notes)
             self.assertEqual(notes, ["'Download complete' appeared."])
-            board, notes, clicks = self.board([False, True])
+            board, notes, clicks = self.board([False, True, True])
             board.watch("Download complete", action="click", target="Open")
             self.wait(notes)
             self.assertEqual(clicks, ["Open"])
+
+    def test_a_disappearing_trigger_never_clicks_a_different_control(self):
+        board, notes, clicks = self.board([True, False])
+        board.watch("Ready", action="click", target="Open")
+        self.wait(notes)
+        self.assertEqual(clicks, [])
+        self.assertIn("no longer visible", notes[0])
 
     def test_it_waits_for_words_that_were_seen_to_go(self):
         with unittest.mock.patch("jarvis.tools.watchers.POLL_SECONDS", 0.01):

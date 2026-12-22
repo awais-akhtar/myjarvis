@@ -44,11 +44,12 @@ _REQUEST = re.compile(
     r"^(?:would you mind |do you mind |could you just |can you just |i was wondering if you could |"
     r"would you be able to |could you help me |can you help me |mind |just )", re.I)
 _NAVIGATION = (
+    (r"(?:which|what) day(?: of the week)? (?:are we on|is it(?: today)?)", "what day is it"),
     (r"(?:take|bring|jump|move|scroll|go)(?: me)? to (?:the )?(?:very )?(top|bottom)"
      r"(?: of (?:this|the) (?:page|document|file|window))?", r"go to \1"),
     (r"(?:move|switch|go|take me)(?: over)? to (?:the )?(next|previous) tab", r"\1 tab"),
     (r"(?:bring up|show|open)(?: me)? (?:the )?(?:search|find) (?:box|bar|dialog)", "find"),
-    (r"(?:go|take me|bring me|move) back(?: one page| a page)?", "go back"),
+    (r"(?:go|take me|bring me|move) back(?: one page| a page| to (?:the )?(?:previous|last) page)?", "go back"),
     (r"(?:scroll|move)(?: the page)? (?:a little|a bit|slightly) (up|down|left|right)", r"scroll \1 a little"),
     (r"(?:scroll|move) (up|down|left|right) (?:just )?(?:a little bit|slightly)", r"scroll \1 a little"),
     (r"(?:make|zoom) (?:this|the page|the text) (bigger|smaller)", r"\1"),

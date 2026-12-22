@@ -32,6 +32,46 @@ class AgentTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_case_survives_restart_without_executing_suggestions(self):
+        model = FakeModel([Reply("Check the cable.", []), Reply("Try a different port.", [])])
+        agent = Agent(model, {}, self.store, Stop(), lambda *_: False)
+        self.assertEqual(agent.run("Help me solve why my monitor flickers"), "Check the cable.")
+        other = Agent(model, {}, Store(self.root / "data"), Stop(), lambda *_: False)
+        self.assertIn("different port", other.run("Case update, the cable is secure"))
+        review = other.run("resume my case")
+        for phrase in ("flickers", "the cable is secure", "different port"):
+            self.assertIn(phrase, review)
+        other.run("forget my case")
+        self.assertIsNone(self.store.problem())
+
+    def test_diagnosis_compares_real_values_without_model_calls(self):
+        agent = Agent(FakeModel([]), {}, self.store, Stop(), lambda *_: False)
+        samples = [{"cpu": 96, "ram": 91, "free": 3}, {"cpu": 24, "ram": 60, "free": 6}]
+        with patch("jarvis.agent.problem.measure", side_effect=samples):
+            self.assertIn("Task Manager", agent.run("diagnose my PC"))
+            result = agent.run("check my PC again")
+        self.assertIn("-72.0", result)
+        self.assertIn("+3.00 GiB", result)
+
+    def test_problem_advice_does_not_dispatch_model_tools(self):
+        model = FakeModel([Reply("", [Call("1", "open_app", {"app": "Notepad"})])])
+        agent = Agent(model, {}, self.store, Stop(), lambda *_: False)
+        with patch.object(agent, "execute") as execute:
+            self.assertIn("rethink", agent.run("help me solve a printing issue"))
+            execute.assert_not_called()
+
+    def test_case_repetition_prompts_a_different_question(self):
+        repeated = Reply("Check the cable.", [])
+        model = FakeModel([repeated, repeated, Reply("Does another screen flicker?", [])])
+        agent = Agent(model, {}, self.store, Stop(), lambda *_: False)
+        agent.run("help me solve why the monitor flickers")
+        self.assertEqual(agent.run("that didn't work"), "Does another screen flicker?")
+
+    def test_audio_diagnosis_handles_balance_already_checked(self):
+        agent = Agent(FakeModel([]), {}, self.store, Stop(), lambda *_: False)
+        self.assertIn("channel levels", agent.run("help me fix headphones playing in one ear on my laptop"))
+        self.assertIn("second Windows app", agent.run("case update, balance is equal"))
+
     def test_conversation_remembers_follow_up_without_control_tools(self):
         agent = Agent(None, {}, self.store, Stop(), lambda *_: False, planning=True)
         with patch.object(agent, "_complete", side_effect=[Reply("Hello Sam", []), Reply("Sam", [])]) as model, \

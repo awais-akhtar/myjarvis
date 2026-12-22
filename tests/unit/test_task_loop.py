@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from jarvis.agent.loop import Agent
 from jarvis.agent.observation import Observation, observe
-from jarvis.agent.planner import Step, parse_plan
+from jarvis.agent.planner import InvalidPlan, Step, parse_plan
 from jarvis.agent.stop import Stop
 from jarvis.agent.task import TaskRunner
 from jarvis.models.types import Call, Reply
@@ -38,6 +38,9 @@ class TaskLoopTests(unittest.TestCase):
         patcher = patch.multiple("jarvis.agent.task", LATE_NAG_SECONDS=0, SETTLE_SECONDS=0)
         patcher.start()
         self.addCleanup(patcher.stop)
+        waiting = patch("jarvis.agent.live_check.WAIT_SECONDS", 0)  # the simulated desktop never changes by itself
+        waiting.start()
+        self.addCleanup(waiting.stop)
         # These tests script every model reply, so command interpretation must not consume one.
         router = patch("jarvis.agent.loop.route_command", return_value=None)
         router.start()
@@ -70,7 +73,33 @@ class TaskLoopTests(unittest.TestCase):
 
     def test_parse_plan_rejects_garbage(self):
         self.assertEqual(parse_plan("no json here"), [])
+
+    def test_nested_dependencies_are_scoped_and_bounded(self):
+        steps = parse_plan('[{"goal":"send","after":[2]}, {"goal":"draft","steps":'
+                           '[{"goal":"review","after":[2]},"write"]}]')
+        self.assertEqual([s.goal for s in steps], ["write", "review", "send"])
+        self.assertEqual(steps[0].groups, ("draft",))
+        for bad in ('[{"goal":"phase","steps":[]}]',
+                    '[{"goal":"group","steps":[{"goal":"loop","after":[1]}]}]',
+                    '[{"goal":"group","steps":["a","b","c","d","e","f"]},"g"]'):
+            with self.assertRaises(InvalidPlan):
+                parse_plan(bad)
         self.assertEqual(parse_plan("[1, null, {}]"), [])
+
+    def test_dependencies_preserve_order_when_ready(self):
+        plan = parse_plan('[{"goal":"review","after":[2]}, "prepare", "report"]')
+        self.assertEqual([s.goal for s in plan], ["prepare", "review", "report"])
+        for bad in ('[{"goal":"a","after":[1]}]', '[{"goal":"a","after":[2]}]',
+                    '[{"goal":"a","after":[true]}]', '["a", null]', json.dumps(["a"] * 7)):
+            with self.assertRaises(InvalidPlan):
+                parse_plan(bad)
+
+    def test_preview_does_not_run_actions(self):
+        agent = self.agent([])
+        with patch.object(agent, "execute") as execute:
+            answer = agent.run("plan only list the files then save a note")
+        self.assertIn("2.", answer)
+        execute.assert_not_called()
 
     def test_steps_run_in_order_and_complete(self):
         write = Reply("", [Call("1", "write_file", {"path": "note.txt", "text": "t"})])

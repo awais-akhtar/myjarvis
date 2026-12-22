@@ -11,7 +11,8 @@ class VoiceInterruptTests(unittest.TestCase):
     def test_natural_pause_keeps_a_long_turn_and_bounds_silent_preroll(self):
         import numpy as np
 
-        scores = iter([0] * 90 + [1] * 80 + [0] * 6)
+        # A long turn receives one extra block at the default pause setting.
+        scores = iter([0] * 90 + [1] * 80 + [0] * 7)
         audio = MagicMock()
         stream = audio.RawInputStream.return_value.__enter__.return_value
         stream.read.return_value = (bytes(BLOCK * 2), False)
@@ -22,8 +23,8 @@ class VoiceInterruptTests(unittest.TestCase):
                 patch("jarvis.voice.recognition.transcribe_pcm", return_value="Long question") as decode:
             self.assertEqual(listen_for("", threading.Event(), progress=states.append), "Long question")
         self.assertEqual(states, ["Listening", "Hearing you", "Transcribing"])
-        self.assertEqual(len(decode.call_args.args[0]), (8 + 79 + 6) * BLOCK * 2)
-        self.assertEqual(stream.read.call_count, 176)
+        self.assertEqual(len(decode.call_args.args[0]), (8 + 79 + 7) * BLOCK * 2)
+        self.assertEqual(stream.read.call_count, 177)
 
     def test_stop_word_alone_is_an_interrupt(self):
         self.assertTrue(stop_requested("stop"))
@@ -33,7 +34,7 @@ class VoiceInterruptTests(unittest.TestCase):
     def test_spoken_stop_cancels_speech(self):
         stop = threading.Event()
 
-        def listen(stop_event, _finished):
+        def listen(stop_event, _finished, _correction=None):
             stop_event.set()
 
         def speak(_text, stop_event):

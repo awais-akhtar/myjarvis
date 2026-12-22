@@ -411,16 +411,32 @@ def _web_lookup(text: str) -> Call | None:
 
 
 def _arrange_command(text: str) -> Call | None:
-    """"put Notepad and Paint side by side": the two names are looked up when the command runs."""
-    found = re.fullmatch(r"(?:put|place|show|arrange|snap|open) ([\w .+#-]{2,30}?) (?:and|next to|beside) "
-                         r"([\w .+#-]{2,30}?)(?: (?:side by side|next to each other))", text, re.I)
-    found = found or re.fullmatch(r"(?:put|place) ([\w .+#-]{2,30}?) (?:next to|beside) ([\w .+#-]{2,30}?)", text, re.I)
+    """"put Notepad and Paint side by side", "split the screen between Chrome and Notepad": the two names are looked
+    up when the command runs."""
+    name = r"([\w .+#-]{2,30}?)"
+    found = (re.fullmatch(rf"(?:put|place|show|arrange|snap|open) {name} (?:and|next to|beside) {name}"
+                          r"(?: (?:side by side|next to each other))", text, re.I)
+             or re.fullmatch(rf"(?:put|place) {name} (?:next to|beside) {name}", text, re.I)
+             or re.fullmatch(rf"(?:split|share|divide) (?:the |my )?screen (?:between|with) {name} and {name}",
+                             text, re.I)
+             or re.fullmatch(rf"(?:tile|snap) {name} and {name}", text, re.I))
     return Call("direct", "arrange_apps", {"first": found[1], "second": found[2]}) if found else None
+
+
+LIVE_VIEWS = {
+    "float this window": "mirror", "mirror this window": "mirror", "keep this window in view": "mirror",
+    "magnify my cursor": "lens", "magnify my mouse": "lens", "show lens": "lens",
+    "freeze lens": "freeze", "resume lens": "resume", "unfreeze lens": "resume",
+    "read lens color": "color", "read lens colour": "color",
+    "close lens": "dismiss", "close mirror": "dismiss", "close floating preview": "dismiss",
+}
 
 
 def match_command(text: str) -> Call | None:
     text = text.strip().rstrip(".")
     command = re.sub(r"\b(?:visual studio code|vs ?code)\b", "vs code", text.casefold()).replace(" the ", " ")
+    if mode := LIVE_VIEWS.get(command.rstrip("?!")):
+        return Call("direct", "live_view", {"mode": mode})
     if command in APP_SHORTCUTS:
         return Call("direct", "app_shortcut", {"command": command})
     match = re.fullmatch(r"run powershell:? (.+)", text, re.I | re.S)
@@ -453,11 +469,11 @@ def match_command(text: str) -> Call | None:
         for topic, pattern in INFO_TOPICS.items():
             if re.search(pattern, text, re.I):
                 return Call("direct", "system_info", {"topic": topic})
-    note = r"(?:add to (?:my )?notes|(?:take|make) a note|note(?: down| that)?|jot down)[:, ]+(.+)"
+    note = (r"(?:add to (?:my )?notes|(?:take|make) a note|note(?: down| that)?|jot down)[:, ]+"
+            r"(?!(?:of )?(?:this|that|it)$)(.+)")
     match = re.fullmatch(note, text, re.I)
     if match:
-        return Call("direct", "file_task", {"action": "append", "path": "notes.md",
-                                            "target": f"- {datetime.now():%Y-%m-%d %H:%M} {match[1].strip()}"})
+        return Call("direct", "note_add", {"text": match[1].strip()})  # one list of notes, whichever way it is said
     mouse = _mouse_command(text)
     if mouse:
         return mouse
@@ -504,7 +520,7 @@ def match_command(text: str) -> Call | None:
     if folder:
         return Call("direct", "open_folder", {"name": folder[1].lower()})
     if re.fullmatch(r"(?:read|show|open) (?:me )?my notes", text, re.I):
-        return Call("direct", "read_file", {"path": "notes.md"})
+        return Call("direct", "note_find", {})
     if re.fullmatch(r"(?:take|grab|capture)(?: a)? screenshot|screenshot", text, re.I):
         return Call("direct", "save_screenshot", {})
     if re.fullmatch(r"lock (?:the |my )?(?:computer|pc|screen|laptop)", text, re.I):

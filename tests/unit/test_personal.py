@@ -25,6 +25,22 @@ class PersonalTests(unittest.TestCase):
         self.assertEqual(handle_personal("forget that I prefer tea", reopened, self.now), "Forgotten.")
         self.assertEqual(reopened.memories(), [])
 
+    def test_temporary_fact_retains_expiry_through_correction_and_restart(self):
+        answer = handle_personal("remember for 5 minutes that blue orchid", self.store)
+        self.assertIn("expires", answer)
+        self.assertTrue(self.store.correct("blue orchid", "green orchid"))
+        reopened = Store(Path(self.directory.name))
+        self.assertEqual(reopened.recall("orchid"), ["green orchid"])
+        self.assertEqual(reopened.vectors.count("fact"), 0)
+        with reopened.session() as db:
+            db.execute("UPDATE memories SET expires = 0 WHERE expires IS NOT NULL")
+        self.assertEqual(reopened.recall("orchid"), [])
+
+    def test_temporary_fact_does_not_shorten_permanent_retention(self):
+        self.store.remember("green orchid")
+        self.assertIn("permanent", handle_personal("remember for 2 hours that green orchid", self.store))
+        self.assertEqual(self.store.memories(), ["green orchid"])
+
     def test_reminder_due_once_and_survives_restart(self):
         self.assertIn("Reminder 1 set", handle_personal("remind me to stretch in 10 minutes", self.store, self.now))
         reopened = Store(Path(self.directory.name))

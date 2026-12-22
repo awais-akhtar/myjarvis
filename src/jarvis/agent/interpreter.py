@@ -26,6 +26,8 @@ SYSTEM = (
     "go back -> press_key alt+left\nsave it -> press_key ctrl+s\nclose this tab -> press_key ctrl+w\n"
     "next tab -> press_key ctrl+tab\nsearch it -> press_key enter\n"
     "write good morning -> type_text good morning\n"
+    "open notepad -> open_app notepad\nswitch to chrome -> switch_window chrome\n"
+    "Goal: open the calculator. What is the one next action? -> open_app calculator\n"
     "a little bit down -> scroll down 1\nway down -> scroll down 10\n"
     "play it -> click_item with the number of the Play button\n"
     "show me cartoons -> click_item with the number of the item that means cartoons\n"
@@ -110,6 +112,7 @@ class Interpreter:
         """``look()`` returns (window dict, [(label, x, y)]) for the window the person is working in."""
         self.look = look
         self.history = deque(maxlen=limit)
+        self.recall = None  # request -> what was done in earlier sessions that bears on it (the FAISS memory)
 
     def remember(self, order: str, outcome: str):
         self.history.append((order[:120], str(outcome).split("\n")[0][:120]))
@@ -117,6 +120,9 @@ class Interpreter:
     def question(self, request: str, window: dict, items: list, prompt=SYSTEM) -> list[dict]:
         listed = "\n".join(f"{n}. {label[:MAX_LABEL]}" for n, (label, _, _) in enumerate(items, 1))
         recent = "\n".join(f"- {order} -> {outcome}" for order, outcome in self.history) or "- none"
+        earlier = [t[:110] for t in (self.recall(request, 2) if self.recall else []) if t[:40] not in recent]
+        if earlier:
+            recent += "\nFrom earlier sessions:\n" + "\n".join(f"- {text}" for text in earlier)
         return [{"role": "system", "content": prompt},
                 {"role": "user", "content": f"Window: {window.get('title', '')[:80]}\nItems:\n{listed or '(none)'}\n"
                                             f"Recent orders:\n{recent}\n\nOrder: {request[:200]}"}]

@@ -17,6 +17,7 @@ from ..tools.actions import routine_query
 from .dashboard import build
 from .factory import create_agent
 from .hang_watch import watch as watch_for_hangs
+from .live_view import LiveView
 from .notifications import notify_reminder
 from .side_overlay import SideOverlay
 from .tray import Tray
@@ -52,6 +53,7 @@ class DesktopApp:
         self.settings = Settings.load()
         self._partial_start = None
         self.agent = create_agent(self.settings, self.request_approval)
+        self.live_view = LiveView(self)
         self.agent.extras.start_background()
         threading.Thread(target=self._warm_up, daemon=True).start()
         from ..voice.synthesis import use as use_voice
@@ -70,6 +72,11 @@ class DesktopApp:
             self.append("Global stop hotkey unavailable. Use the Stop button.")
         else:
             self.append("Global stop hotkey: Ctrl+S.")
+        takeover = self.agent.takeover
+        takeover.on_takeover = lambda why: self.events.put(
+            ("text", "You took over with the " + ("mouse" if why == "mouse" else "Escape key") + ", so I stopped."))
+        if takeover.enabled and takeover.start():
+            self.append("Taking over: move the mouse or press Escape twice while I work and I stop at once.")
         self.entry.focus_set()
         self.overlay = SideOverlay(self)
         self.tray = Tray(self.events)
@@ -256,8 +263,17 @@ class DesktopApp:
 
         self.events.put(("status", "Starting mic"))
         return listen_for(voice, self.agent.stop.event, silence_blocks=self.silence_blocks,
+                          captions=self.agent.store.preference("voice_captions") == "1",
+                          vocabulary=self.agent.store.preference("voice_vocabulary"),
                           progress=lambda state: self.events.put(("status", state)),
                           level=lambda value: self.events.put(("level", value)))
+
+    def voice_corrected(self, transcript) -> bool:
+        """"No, the other one" said while Jarvis works: keep it, and stop what is running so it can be redone."""
+        if not self.agent.interrupted.submit(transcript):
+            return False
+        self.agent.stop.stop()
+        return True
 
     def voice_stopped(self, transcript):
         self.events.put(("heard", transcript))
@@ -268,9 +284,10 @@ class DesktopApp:
         self.events.put(("reply_begin", None))
         if interruptible:
             from ..voice.synthesis import monitor_stop
-            self.events.put(("status", "Working · listening for stop"))
-            with monitor_stop(self.agent.stop.event, self.voice_stopped):
-                response = self.agent.run(request)
+            self.events.put(("status", "Working · listening for stop or a correction"))
+            response = self.agent.run_correctable(
+                request, lambda: monitor_stop(self.agent.stop.event, self.voice_stopped, self.voice_corrected),
+                lambda fix: self.events.put(("heard", fix)))
         else:
             response = self.agent.run(request)
         self.events.put(("reply_final", response))
@@ -381,7 +398,10 @@ class DesktopApp:
 
     def request_approval(self, name, arguments):
         import json
-        if self.allow_everything and name != "ask_larger_model":  # sending your words off this PC still asks
+        sensitive = {"ask_larger_model", "radio", "sound", "compare_browser_connection", "restart_application",
+                     "restart_service"}
+        if (self.allow_everything and name not in sensitive
+                and getattr(getattr(self, "agent", None), "solving", False) is not True):
             self.events.put(("text", f"Allowed automatically: {name}"))
             return True
         answer = {"approved": False, "event": threading.Event()}
@@ -476,12 +496,14 @@ class DesktopApp:
         if self.daily_briefing.get() and self.agent.store.claim_daily_briefing(now):
             from ..agent.personal import handle_personal
 
-            briefing = handle_personal("morning briefing", self.agent.store, now)
+            briefing = handle_personal("morning briefing", self.agent.store, now, planner=self.agent.extras.planner)
             self.append("Jarvis briefing: " + briefing)
             threading.Thread(target=notify_reminder,
                              args=(briefing, "Jarvis morning briefing"), daemon=True).start()
 
     def stop(self):
+        if hasattr(self, "live_view"):
+            self.live_view.close()
         if not self.busy:
             return
         self.agent.stop.stop()
@@ -489,7 +511,9 @@ class DesktopApp:
 
     def close(self):
         self.agent.stop.stop()  # running work stops first, then its helpers are shut down
+        self.agent.takeover.close()
         try:
+            self.live_view.close()
             with contextlib.suppress(Exception):  # a failing helper must not leave the window impossible to close
                 self.agent.extras.shutdown()
             self.tray.stop()
